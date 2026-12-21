@@ -1,0 +1,93 @@
+"""Application service: read, profile, run rules and build a result."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from ..config import ENGINE_VERSION, AnalysisConfig
+from ..errors import DataQualityError, EmptyDatasetError
+from ..ingestion import read_table
+from ..models import Dataset, QualityResult
+from ..profiling import profile_dataframe
+from ..quality import compute_quality_components
+from ..rules.engine import run_rules
+
+
+def analyze_dataset(
+    dataset: Dataset,
+    config: AnalysisConfig | None = None,
+) -> QualityResult:
+    """Analyze an in-memory dataset without modifying it."""
+
+    config = config or AnalysisConfig()
+    frame = dataset.frame
+
+    if frame.empty:
+        raise EmptyDatasetError("El dataset no contiene filas o columnas.")
+    if len(frame) > config.max_rows:
+        raise DataQualityError(
+            f"El dataset tiene {len(frame):,} filas y supera el límite de "
+            f"{config.max_rows:,}."
+        )
+
+    profiles = profile_dataframe(frame)
+    outcome = run_rules(frame)
+    components = compute_quality_components(frame, outcome)
+
+    return QualityResult(
+        file_name=dataset.file_name,
+        source_type=dataset.source_type,
+        sheet=dataset.sheet,
+        rows=int(len(frame)),
+        columns=int(frame.shape[1]),
+        column_profiles=profiles,
+        findings=outcome.findings,
+        components=components,
+        generated_at=datetime.now().astimezone(),
+        engine_version=ENGINE_VERSION,
+    )
+
+
+def analyze_source(
+    source: str | Path | bytes,
+    *,
+    file_name: str | None = None,
+    source_type: str | None = None,
+    sheet_name: str | None = None,
+    config: AnalysisConfig | None = None,
+) -> QualityResult:
+    """Read a source path/bytes and analyze it in one step."""
+
+    config = config or AnalysisConfig()
+    if isinstance(source, (str, Path)):
+        path = Path(source)
+        file_name = file_name or path.name
+        if source_type is None:
+            suffix = path.suffix.lower()
+            if suffix == ".csv":
+                source_type = "csv"
+            elif suffix == ".xlsx":
+                source_type = "xlsx"
+            else:
+                raise DataQualityError("Formato no admitido. Usa un archivo CSV o XLSX.")
+    else:
+        if file_name is None:
+            raise ValueError("file_name es obligatorio cuando la fuente es bytes.")
+        if source_type is None:
+            suffix = Path(file_name).suffix.lower()
+            if suffix == ".csv":
+                source_type = "csv"
+            elif suffix == ".xlsx":
+                source_type = "xlsx"
+            else:
+                raise DataQualityError("Formato no admitido. Usa un archivo CSV o XLSX.")
+
+    dataset = read_table(
+        source,
+        file_name=file_name,
+        source_type=source_type,
+        sheet_name=sheet_name,
+        max_file_bytes=config.max_file_bytes,
+    )
+    return analyze_dataset(dataset, config=config)

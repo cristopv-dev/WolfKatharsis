@@ -1,0 +1,13 @@
+id,customer,email,city,amount,order_date,country,code
+1,Ana Pérez,ana.perez@example.com,Madrid,120.50,2024-01-05,ES,001
+2,Luis Gómez,luis.gomez@example.com,Barcelona,80.00,2024-01-06,ES,002
+3,Santi Ruiz,santi.ruiz@example.com,Lima,45.25,2024-01-07,PE,003
+4,Iara Torres,iara.torres@example.com,Santiago,300.00,2024-01-08,CL,004
+5,Marta López,marta.lopez@example.com,Madrid,99.99,2024-01-09,ES,005
+6,Nico Fernández,nico.fernandez@example.com,Bogotá,150.00,2024-01-10,CO,006
+7,Eva Martín,eva.martin@example.com,Lima,75.00,2024-01-11,PE,007
+8,Pablo Ortiz,pablo.ortiz@example.com,Santiago,210.00,2024-01-12,CL,008
+9,Ana Ruiz,ana.ruiz@example.com,Madrid,65.00,2024-01-13,ES,009
+10,Leo Díaz,leo.diaz@example.com,Bogotá,88.80,2024-01-14,CO,010
+11,Santi Ruiz,santi.ruiz2@example.com,Lima,12.50,2024-01-15,PE,011
+12,Iara Torres,iara.torres2@example.com,Madrid,310.00,2024-01-16,ES,012

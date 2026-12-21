@@ -1,0 +1,133 @@
+"""Duplicate rules: exact rows and possible duplicate keys."""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from ..models import Severity
+from ..profiling import missing_mask
+from .base import Rule, RuleFinding, build_finding
+
+
+class DuplicateRecordsRule(Rule):
+    """Detect rows that repeat across every column."""
+
+    code = "DUPLICATES_EXACT"
+    name = "Registros duplicados exactos"
+    category = "duplicates"
+    severity = Severity.MEDIUM
+
+    def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
+        if len(frame) < 2 or frame.shape[1] == 0:
+            return []
+
+        mask = frame.duplicated(keep="first")
+        extras = int(mask.sum())
+        if extras == 0:
+            return []
+
+        finding = build_finding(
+            code=self.code,
+            rule_name=self.name,
+            category=self.category,
+            column=None,
+            severity=Severity.MEDIUM,
+            affected_count=extras,
+            description=(
+                f"Se detectaron {extras} filas adicionales idénticas a una fila "
+                "anterior en todas las columnas."
+            ),
+            explanation=(
+                "Cada fila se comparó con las anteriores. Solo se cuenta la segunda "
+                "y siguientes apariciones; la primera de cada grupo se conserva."
+            ),
+            recommendation=(
+                "Confirmar que son duplicados y eliminarlos o corregirlos en la "
+                "fuente. No modificar el archivo original."
+            ),
+            row_mask=mask,
+        )
+        return [RuleFinding(finding=finding, row_mask=mask)]
+
+
+class PossibleKeyDuplicatesRule(Rule):
+    """Suggest candidate keys and report duplicate values on those keys."""
+
+    code = "POSSIBLE_DUPLICATE_KEY"
+    name = "Posibles claves duplicadas"
+    category = "duplicates"
+    severity = Severity.LOW
+
+    def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
+        if len(frame) < 2 or frame.shape[1] == 0:
+            return []
+
+        mask = missing_mask(frame)
+        candidates: list[tuple[str, float]] = []
+
+        for column in frame.columns:
+            missing_ratio = int(mask[column].sum()) / len(frame)
+            if missing_ratio > 0.10:
+                continue
+            non_missing = frame[column][~mask[column]]
+            unique_ratio = (
+                non_missing.nunique(dropna=True) / len(non_missing)
+                if len(non_missing)
+                else 0.0
+            )
+            if unique_ratio >= 0.50:
+                candidates.append((str(column), float(unique_ratio)))
+
+        candidates.sort(key=lambda item: (-item[1], item[0]))
+        candidate_columns = [column for column, _ in candidates[:5]]
+
+        combinations = [(column,) for column in candidate_columns]
+        combinations += [
+            (left, right)
+            for index, left in enumerate(candidate_columns)
+            for right in candidate_columns[index + 1 :]
+        ]
+
+        scored: list[tuple[int, int, tuple[str, ...], pd.Series]] = []
+        for combination in combinations:
+            key_mask = frame.duplicated(subset=list(combination), keep="first")
+            extras = int(key_mask.sum())
+            if extras > 0:
+                scored.append((extras, len(combination), combination, key_mask))
+
+        scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        findings: list[RuleFinding] = []
+
+        for extras, size, combination, key_mask in scored[:8]:
+            findings.append(
+                RuleFinding(
+                    finding=build_finding(
+                        code=self.code,
+                        rule_name=self.name,
+                        category=self.category,
+                        column=" + ".join(combination),
+                        severity=Severity.LOW,
+                        affected_count=extras,
+                        description=(
+                            f"La combinación de {size} columna(s) "
+                            f"«{' + '.join(combination)}» tiene {extras} filas "
+                            "adicionales con los mismos valores."
+                        ),
+                        explanation=(
+                            "Se detectó una coincidencia parcial sobre una posible "
+                            "clave. No se confirma que la combinación identifique "
+                            "un registro único."
+                        ),
+                        recommendation=(
+                            "Validar negociamente si la combinación es una clave "
+                            "real. Si lo es, tratar las filas adicionales como "
+                            "duplicadas y corregir su origen."
+                        ),
+                        row_mask=key_mask,
+                        key_columns=combination,
+                    ),
+                    row_mask=key_mask,
+                )
+            )
+
+        return findings

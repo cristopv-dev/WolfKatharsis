@@ -1,0 +1,23 @@
+# Entornos y cachés
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Datos generados y bases locales
+.data/
+reports/*.html
+reports/*.xlsx
+!reports/.gitkeep
+*.egg-info/
+
+# Logs y configuración sensible
+*.log
+.streamlit/secrets.toml
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
