@@ -155,6 +155,7 @@ def build_html(result: QualityResult) -> str:
         for severity, count in report.severity_counts.items()
         if count
     )
+    severity_summary = counts if counts else "sin incidencias."
 
     return f"""<!DOCTYPE html>
 <html lang="es">
@@ -245,7 +246,7 @@ def build_html(result: QualityResult) -> str:
       <div class="metric"><div class="label">Filas duplicadas (adicionales)</div><div class="value">{duplicate_pct:.2f}%</div></div>
       <div class="metric"><div class="label">Incidencias</div><div class="value">{len(result.findings):,}</div></div>
     </div>
-    <p class="small">Distribución por severidad: {' '.join(counts) if counts else 'sin incidencias.'}</p>
+    <p class="small">Distribución por severidad: {severity_summary}</p>
   </section>
 
   <section aria-label="Puntuación">

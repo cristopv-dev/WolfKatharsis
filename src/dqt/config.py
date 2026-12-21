@@ -7,6 +7,7 @@ library, the CLI and the Streamlit interface.
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,7 +24,12 @@ MAX_FILE_MB = int(os.getenv("DQT_MAX_FILE_MB", str(DEFAULT_MAX_FILE_MB)))
 MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
 MAX_ROWS = 1_000_000
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# A frozen build writes reports/history next to the .exe so the portable
+# copy keeps its own data. Source runs keep using the project root.
+if getattr(sys, "frozen", False):
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / ".data"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 HISTORY_DB = DATA_DIR / "history.db"

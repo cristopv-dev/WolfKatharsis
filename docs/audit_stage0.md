@@ -12,6 +12,7 @@ Audit the environment and target directory before implementation, per the projec
 - Initial state: **did not exist**.
 - Action: created the directory and a local virtual environment `.venv`.
 - Conflicts with previous projects: none.
+- Relocation: on 2026-12-21 the project and its `.venv` were moved to `C:\Users\Zhafx\Desktop\DataQualityToolkit`; this section records the original Stage 0 path.
 - `C:\Users\Zhafx\Desktop\ProyectoBI` was inspected read-only and is empty; it was not modified.
 - `HermesRevenueScout` and other previous projects were not modified.
 

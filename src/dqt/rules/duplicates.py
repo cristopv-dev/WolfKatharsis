@@ -57,6 +57,7 @@ class PossibleKeyDuplicatesRule(Rule):
     name = "Posibles claves duplicadas"
     category = "duplicates"
     severity = Severity.LOW
+    max_combinations = 3
 
     def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
         if len(frame) < 2 or frame.shape[1] == 0:
@@ -98,7 +99,7 @@ class PossibleKeyDuplicatesRule(Rule):
         scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
         findings: list[RuleFinding] = []
 
-        for extras, size, combination, key_mask in scored[:8]:
+        for extras, size, combination, key_mask in scored[: self.max_combinations]:
             findings.append(
                 RuleFinding(
                     finding=build_finding(
@@ -127,6 +128,43 @@ class PossibleKeyDuplicatesRule(Rule):
                         key_columns=combination,
                     ),
                     row_mask=key_mask,
+                )
+            )
+
+        if len(scored) > self.max_combinations:
+            hidden = len(scored) - self.max_combinations
+            noun = "combinación" if hidden == 1 else "combinaciones"
+            verb = "se omite" if hidden == 1 else "se omiten"
+            adjective_verb = "es" if hidden == 1 else "son"
+            adjective = "redundante" if hidden == 1 else "redundantes"
+            findings.append(
+                RuleFinding(
+                    finding=build_finding(
+                        code="POSSIBLE_DUPLICATE_KEY_SUMMARY",
+                        rule_name="Posibles claves duplicadas (resumen)",
+                        category=self.category,
+                        column=None,
+                        severity=Severity.INFO,
+                        affected_count=len(scored),
+                        description=(
+                            f"Se evaluaron {len(scored)} combinaciones de posibles "
+                            f"claves; se muestran {self.max_combinations} de las "
+                            f"más relevantes y {verb} {hidden} {noun} "
+                            f"{adjective_verb} {adjective} o de menor prioridad."
+                        ),
+                        explanation=(
+                            "Las combinaciones parciales pueden solaparse y "
+                            "generar ruido. Se conservan las de mayor número de "
+                            "filas adicionales y, entre ellas, las de mayor "
+                            "cantidad de columnas. Las claves posibles no forman "
+                            "parte de la puntuación."
+                        ),
+                        recommendation=(
+                            "Revisar primero las combinaciones mostradas. Si una "
+                            "combinación es una clave real, tratar las filas "
+                            "adicionales como duplicadas y corregir su origen."
+                        ),
+                    )
                 )
             )
 

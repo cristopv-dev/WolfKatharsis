@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
+from dqt.application.analyze import analyze_source
 from dqt.rules.duplicates import DuplicateRecordsRule, PossibleKeyDuplicatesRule
+
+ROOT = Path(__file__).resolve().parents[1]
+DIRTY_SAMPLE = ROOT / "sample_data" / "dirty_dataset.csv"
 
 
 def test_exact_duplicates_count_only_extra_rows() -> None:
@@ -68,3 +74,17 @@ def test_three_duplicate_rows_count_two_extras() -> None:
     assert len(findings) == 1
     assert findings[0].finding.affected_count == 2
     assert findings[0].finding.row_indices == (1, 2)
+
+
+def test_possible_duplicate_keys_are_capped_and_summarized() -> None:
+    result = analyze_source(DIRTY_SAMPLE)
+    keys = [f for f in result.findings if f.code == "POSSIBLE_DUPLICATE_KEY"]
+    summary = [
+        f for f in result.findings if f.code == "POSSIBLE_DUPLICATE_KEY_SUMMARY"
+    ]
+
+    assert len(keys) <= 3
+    assert len(summary) == 1
+    assert "Se evaluaron" in summary[0].description
+    assert "se muestran 3" in summary[0].description
+    assert "se omiten 12 combinaciones son redundantes" in summary[0].description

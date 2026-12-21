@@ -30,6 +30,7 @@ Out of scope: automatic correction/imputation, cloud services, paid APIs, arbitr
 app.py                         Streamlit entry point
 main.py                        CLI entry point
 src/dqt/config.py              constants, limits, weights, AnalysisConfig
+src/dqt/demo_data.py            synthetic clean/dirty datasets, CSV/XLSX bytes
 src/dqt/errors.py              domain exceptions
 src/dqt/models.py              Severity, ColumnProfile, Finding, QualityComponents, QualityResult, Dataset
 src/dqt/quality.py             score calculation from RuleOutcome
@@ -52,6 +53,7 @@ reports/                       generated reports (gitignored except .gitkeep)
 - `rules/engine.py`: centralizes mask union, exact-duplicate scoring mask and stable finding order.
 - `rules/constant_columns.py`: implements rule E as a separate reusable rule.
 - `ingestion/names.py`: centralizes blank/unnamed/duplicate column normalization for CSV and XLSX.
+- `demo_data.py`: keeps synthetic demo fixtures in code so the portable build does not depend on `sample_data/`.
 - Package `__init__` exports: stable public imports.
 
 ## 4. Execution flow
@@ -184,6 +186,7 @@ These are safeguards, not a substitute for organizational policy or code review.
 - History tests for metadata-only schema and record/delete behavior.
 - Sample tests for the bundled synthetic datasets.
 - Streamlit `AppTest` smoke test for the dashboard flow (upload, run, metrics, tables).
+- Synthetic demo-data tests for clean/dirty datasets, issue categories, Excel roundtrip and the dashboard demo buttons.
 
 Run: `python -m pytest -q`.
 
@@ -202,3 +205,13 @@ Run: `python -m pytest -q`.
 - Possible duplicate keys are hypotheses and not scored.
 - Reports omit cell values; history stores metadata only.
 - No distributed/cluster processing or streaming for very large inputs.
+
+## 15. Starter executable
+
+`IniciarDQT.py` / `IniciarDQT.exe` is a small PyInstaller launcher, not a bundled application. It verifies the project virtualenv, starts Streamlit on a free localhost port, waits for `/_stcore/health`, opens the default browser, and terminates the child server when the launcher exits. Keep the exe with `app.py` and `.venv`. Rebuild with `build_exe.bat` after installing PyInstaller. The launcher was verified with `--check` and by starting the real server and receiving HTTP 200 on the health endpoint and index. Actual default-browser launching was not manually verified in this environment.
+
+## 16. Portable single executable
+
+`DQT_Portable.exe` is a PyInstaller onefile build containing the Python runtime, Streamlit, the engine and `app.py`. It was tested with `.venv` hidden: it started, served HTTP 200 on `/_stcore/health` and `/`, and `--check` reported `frozen: True` with the project root next to the exe. Reports/history are written next to the exe.
+
+The build is about 102 MB. Final startup measured about 15.6 s; earlier runs took 39-48 s because onefile extracts the bundle to temp and antivirus can scan the files. An `--onedir` build (about 256 MB folder, not a single exe) started in about 1.3 s. The portable build opens the default browser and is not a native desktop window. Rebuild with `build_portable.bat`.

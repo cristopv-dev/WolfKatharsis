@@ -8,10 +8,13 @@ from pathlib import Path
 import pandas as pd
 from openpyxl import load_workbook
 
-from dqt.application.analyze import analyze_dataset
+from dqt.application.analyze import analyze_dataset, analyze_source
 from dqt.models import Dataset
 from dqt.reporting.excel_exporter import export_excel, to_excel_bytes
 from dqt.reporting.html_exporter import build_html, export_html
+
+ROOT = Path(__file__).resolve().parents[1]
+DIRTY_SAMPLE = ROOT / "sample_data" / "dirty_dataset.csv"
 
 
 def _result(frame: pd.DataFrame):
@@ -36,6 +39,15 @@ def test_html_contains_sections_and_escapes_html() -> None:
     assert "Problemas detectados" in report
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in report
     assert "<script>alert(1)</script>" not in report
+
+
+def test_html_severity_distribution_renders_labels_not_escaped_characters() -> None:
+    report = build_html(analyze_source(DIRTY_SAMPLE))
+
+    assert "<strong>Alta</strong>" in report
+    assert "<strong>Información</strong>" in report
+    assert "< l i >" not in report
+    assert "&lt; l i &gt;" not in report
 
 
 def test_excel_has_expected_sheets() -> None:

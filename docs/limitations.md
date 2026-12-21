@@ -45,3 +45,7 @@
 29. Streamlit usage statistics are disabled via config, but the hosting/runtime environment may have its own logging; review deployment settings.
 30. The toolkit is not a substitute for data governance, access control, backups or business validation.
 31. No external data sharing, paid APIs or credential-based services are used by design; adding any would require a security/privacy review.
+32. `IniciarDQT.exe` is a launcher for the project, not a standalone bundled application. It requires the project folder and `.venv`; if moved alone it reports a clear error instead of running.
+33. `DQT_Portable.exe` is a onefile build of about 102 MB. Startup is slower because PyInstaller extracts the bundle to temp; measured about 15.6 s in the final run and 39-48 s in earlier runs. An `--onedir` folder build starts faster but is not a single exe.
+34. `DQT_Portable.exe` opens the default browser and is not a native desktop window. It must be placed in a writable folder because it writes `.data` and `reports/` next to the exe.
+35. Demo datasets are synthetic and generated in memory. The dirty demo intentionally contains defects to illustrate rules; it is not real business data, and the clean demo is only a reference.

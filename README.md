@@ -5,7 +5,7 @@
 The project is 100% local: no file contents leave the machine, no external services are called, and no telemetry is collected. All examples and tests use synthetic data.
 
 - **Engine:** Python + Pandas, independent of the interface.
-- **Interfaces:** Streamlit dashboard and a command-line interface.
+- **Interfaces:** Streamlit dashboard, CLI, lightweight starter and single-file portable build (`DQT_Portable.exe`).
 - **Outputs:** standalone HTML report and multi-sheet Excel report.
 - **History:** optional local SQLite metadata only (no rows, values or samples).
 - **Tests:** pytest unit and integration suites.
@@ -44,13 +44,14 @@ Typical uses:
   - constant columns.
 - Structured findings with code, rule, category, column, severity, affected count, description, explanation, recommendation and optional row references.
 - Heuristic 0–100 score using `Q = 100 × (1 − 0.4N − 0.3D − 0.2T − 0.1C)`, with normalized, non-overlapping category masks.
-- Streamlit dashboard with metrics, column table, severity/category filters, issue detail, score explanation and HTML/Excel downloads.
+- Streamlit dashboard with KPI cards, column table, severity/category filters, issue detail, score explanation and HTML/Excel downloads.
 - CLI for repeatable local runs.
 - HTML report with summary, score, profile table and filterable issue cards.
 - Excel report with `Resumen`, `Perfilado` and `Incidencias` sheets.
 - Text formula-injection protection in Excel exports.
 - Local SQLite history with metadata only; records can be listed and deleted. History failures do not stop analysis.
 - Synthetic sample datasets and a full pytest suite.
+- Synthetic demo datasets (clean/dirty) available in the dashboard: load and analyze without uploading, or download as CSV/XLSX.
 
 DQT intentionally does **not** impute, correct, deduplicate in place or modify input files. It reports and recommends.
 
@@ -64,6 +65,12 @@ No screenshots are included in this repository. The interface is local and may c
 data-quality-toolkit/
 ├── app.py                         # Streamlit dashboard
 ├── main.py                        # CLI
+├── IniciarDQT.py                  # launcher source
+├── IniciarDQT.exe                 # lightweight starter (launcher)
+├── build_exe.bat                  # rebuild the lightweight launcher
+├── standalone_entry.py            # PyInstaller entry for the portable build
+├── DQT_Portable.exe               # single-file portable build
+├── build_portable.bat             # rebuild the portable build
 ├── pyproject.toml
 ├── requirements.txt
 ├── .gitignore
@@ -71,10 +78,16 @@ data-quality-toolkit/
 ├── README.md
 ├── src/dqt/
 │   ├── config.py                  # paths, limits, score weights
+│   ├── demo_data.py               # synthetic clean/dirty datasets and bytes
 │   ├── errors.py                    # user-facing exceptions
 │   ├── models.py                    # dataclasses (profiles, findings, results)
 │   ├── quality.py                   # score calculation
 │   ├── application/analyze.py       # read -> profile -> rules -> result
+│   ├── ui/
+│   │   ├── charts.py                # Altair charts fed by real analysis data
+│   │   ├── components.py            # KPI/header/download presentation helpers
+│   │   ├── labels.py                # Spanish labels and filter options
+│   │   └── __init__.py
 │   ├── ingestion/
 │   │   ├── csv_reader.py
 │   │   ├── excel_reader.py
@@ -130,6 +143,7 @@ Detailed design and rule documentation: [`docs/architecture.md`](docs/architectu
 - pandas 3.x (tested with 3.1.2).
 - openpyxl 3.x (tested with 3.1.5) for XLSX.
 - Streamlit 1.x (tested with 1.68.0) for the local dashboard.
+- Altair 5.x/6.x (tested with 6.4.0) for interactive charts.
 - pytest 8+/9 (tested with 9.2.0).
 - SQLite (standard library) for optional metadata history.
 - HTML/CSS/vanilla JavaScript for the standalone report (no external CDN).
@@ -148,7 +162,7 @@ No paid services, API keys, wallets or cloud dependencies are used.
 Using [uv](https://docs.astral.sh/uv/) (recommended in this environment):
 
 ```bat
-cd C:\Users\Zhafx\DataQualityToolkit
+cd C:\Users\Zhafx\Desktop\DataQualityToolkit
 uv venv
 uv pip install -e ".[dev]"
 ```
@@ -156,7 +170,7 @@ uv pip install -e ".[dev]"
 Using standard Python/pip:
 
 ```bat
-cd C:\Users\Zhafx\DataQualityToolkit
+cd C:\Users\Zhafx\Desktop\DataQualityToolkit
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -U pip
@@ -173,7 +187,9 @@ Dashboard:
 streamlit run app.py
 ```
 
-Open the local URL shown by Streamlit, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use the filters and download buttons to export reports.
+Open the local URL shown by Streamlit, choose a section from the sidebar, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use the filters and download buttons to export reports. The dashboard ships with functional **Dashboard** and **Analizar datos** sections; the other sections are clearly marked as prepared for later development.
+
+The dashboard sidebar also has a **Datos de prueba** expander with two synthetic datasets (`dirty` and `clean`). **Cargar y analizar datos de prueba** runs the analysis locally and shows the synthetic-data banner; the same expander provides **Descargar CSV** and **Descargar XLSX** so you can inspect or upload the files separately.
 
 CLI:
 
@@ -191,6 +207,66 @@ Options:
 
 The CLI prints the score and issue count and writes new timestamped reports; it never writes to the input file.
 
+### Lightweight launcher (`IniciarDQT.exe`)
+
+`IniciarDQT.exe` is a small PyInstaller launcher for the project. Double-click it from the project root and it will:
+
+1. Verify `app.py` and `.venv\Scripts\python.exe`.
+2. Pick a free localhost port (default behavior; `--port` fixes one).
+3. Start Streamlit bound to `127.0.0.1` with telemetry disabled.
+4. Open the default browser at the local URL.
+5. Keep the console open with the server URL; closing the window stops the platform.
+
+It is a **starter**, not a standalone bundled application: keep the `.exe` together with `app.py`, the project folder and `.venv`. If dependencies are missing, the launcher prints the install command instead of silently downloading anything.
+
+Useful options (also forwarded by the exe):
+
+```bat
+IniciarDQT.exe --check
+IniciarDQT.exe --no-browser --port 8765
+```
+
+`--check` validates the environment; `--no-browser` is useful for testing/remote sessions; `--port` avoids automatic port selection.
+
+Rebuild the executable after changing the launcher:
+
+```bat
+uv pip install --python .venv\Scripts\python.exe pyinstaller
+build_exe.bat
+```
+
+`build_exe.bat` runs PyInstaller in one-file/console mode, copies `dist\IniciarDQT.exe` to the project root, and cleans temporary build folders. The built launcher was verified with `--check` and by starting the real server and receiving HTTP 200 on `/_stcore/health` and `/`.
+
+### Portable single executable (`DQT_Portable.exe`)
+
+`DQT_Portable.exe` is a PyInstaller **onefile** build with the Python runtime, Streamlit, the engine and `app.py` embedded. It does not need `.venv` or the source folders. Double-click it and it starts a local server and opens the default browser.
+
+The demo datasets are generated in code by `src/dqt/demo_data.py`, so the portable build does not need the `sample_data/` folder.
+
+- Size: about 102 MB.
+- Reports/history are written next to the `.exe` (`.data`, `reports/`), because a frozen build must use a writable project root.
+- Startup measured at about **15.6 s** in the final test with `.venv` hidden; onefile extraction varied between roughly 15 and 48 s depending on temp extraction/antivirus. This is the main tradeoff versus a folder build.
+- An `--onedir` build (about 256 MB folder, not a single exe) started in about **1.3 s** in the same test. If startup time matters more than a single file, that folder is the faster option.
+- It opens the default browser; it is not a native desktop window.
+
+Options:
+
+```bat
+DQT_Portable.exe --check
+DQT_Portable.exe --no-browser --port 8775
+```
+
+`--check` verifies that the build is frozen and prints the runtime/project/data paths. `--no-browser` is useful for testing; `--port` fixes the local port.
+
+Rebuild:
+
+```bat
+uv pip install --python .venv\Scripts\python.exe pyinstaller
+build_portable.bat
+```
+
+`build_portable.bat` runs PyInstaller with the required Streamlit/data collections, copies `dist\DQT_Portable.exe` to the project root, and cleans temporary folders. The final executable was tested with `.venv` hidden: it started, served HTTP 200 on `/_stcore/health` and `/`, and `--check` reported `frozen: True` with the project root next to the exe.
+
 ## 10. Example analysis
 
 The repository includes synthetic samples:
@@ -201,15 +277,17 @@ The repository includes synthetic samples:
 
 Run the dirty sample and inspect the generated `reports/dqt_report_dirty_*.html` or `.xlsx`. The sample results are deterministic for the current code and test suite; scores are heuristic and documented as such.
 
+The dashboard also generates synthetic demo datasets: `dirty` (12 rows × 9 columns, with intentional missing values, duplicates, invalid amounts, ambiguous dates, spacing/case issues and a constant column) and `clean` (12 rows × 8 columns, expected 100/0). Use **Datos de prueba** in the sidebar to load and analyze one without uploading, or download it as CSV/XLSX. The dirty demo is useful to see every rule family; the clean demo shows a 100/100 result.
+
 ## 11. Tests
 
 ```bat
 python -m pytest -q
 ```
 
-The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only behavior, and the synthetic samples. The dashboard is also smoke-tested with Streamlit's `AppTest`.
+The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only behavior, the synthetic samples, the dashboard `AppTest` (including the demo dirty/clean flow, incident filters and page-navigation behavior), the starter launcher in source mode, and the portable entry `--check`.
 
-At the time of writing, the suite passes locally (62 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
+At the time of writing, the suite passes locally (83 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
 
 ## 12. Privacy and security
 
@@ -236,6 +314,7 @@ This is a privacy-conscious design, not a guarantee against every misuse. Review
 - Large files are capped (default 50 MB / 1,000,000 rows); streaming/very large-file handling is out of scope for this version.
 - Reports intentionally omit cell values; detailed investigation requires the source file.
 - History stores metadata only, so it cannot reconstruct what was in a file.
+- Demo datasets are synthetic; the dirty demo intentionally contains defects, and the clean demo is a reference, not real business data.
 - Excel formula protection prefixes risky text; it is defense-in-depth, not a substitute for validating untrusted workbooks.
 
 See `docs/limitations.md` for the full list.
@@ -265,7 +344,7 @@ MIT License. See `LICENSE`.
 **Instalación (uv):**
 
 ```bat
-cd C:\Users\Zhafx\DataQualityToolkit
+cd C:\Users\Zhafx\Desktop\DataQualityToolkit
 uv venv
 uv pip install -e ".[dev]"
 ```
@@ -286,11 +365,17 @@ streamlit run app.py
 
 Carga un archivo CSV o XLSX, selecciona la hoja (si aplica) y pulsa **Ejecutar análisis**. Verás la puntuación, el perfil por columna y las incidencias; puedes filtrar por severidad/categoría y descargar el reporte.
 
+En el panel izquierdo, el expandible **Datos de prueba** incluye dos datasets sintéticos: `sucio` (12×9, con valores faltantes, duplicados, tipos inválidos, fechas ambiguas, espacios/mayúsculas y una columna constante) y `limpio` (12×8, espera 100/0). Usa **Cargar y analizar datos de prueba** para explorar la app sin subir nada, o **Descargar CSV/XLSX** para obtener el archivo y subirlo después. Los datos son sintéticos y no contienen información real.
+
 **Ejecutar por línea de comandos:**
 
 ```bat
 python main.py sample_data\dirty_dataset.csv --format both --out reports
 ```
+
+**Inicio con doble clic:** doble clic en `IniciarDQT.exe` desde la raiz del proyecto. Verifica el entorno, elige un puerto libre, inicia Streamlit en `127.0.0.1`, abre el navegador y deja la consola abierta; cierra la ventana para detenerlo. Es un iniciador, no un .exe independiente: mantener junto `app.py` y `.venv`. Opciones: `--check`, `--no-browser`, `--port`. Para reconstruirlo: `uv pip install --python .venv\Scripts\python.exe pyinstaller` y `build_exe.bat`.
+
+**Versión portable:** `DQT_Portable.exe` es un único .exe con Python y Streamlit embebidos; no necesita `.venv` ni las carpetas fuente. Pesa unos 102 MB y guarda reportes/historial junto a él. El arranque medido fue de ~15.6 s en la prueba final, con variación de ~15-48 s según extracción temporal/antivirus; una build `--onedir` (carpeta de ~256 MB) arranca en ~1.3 s, pero no es un único .exe. Opciones: `--check`, `--no-browser`, `--port`. Para reconstruirlo: `uv pip install --python .venv\Scripts\python.exe pyinstaller` y `build_portable.bat`. Abre el navegador por defecto; no es una ventana nativa.
 
 **Tests:**
 

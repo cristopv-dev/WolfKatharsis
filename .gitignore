@@ -13,6 +13,9 @@ reports/*.html
 reports/*.xlsx
 !reports/.gitkeep
 *.egg-info/
+build/
+dist/
+*.spec
 
 # Logs y configuración sensible
 *.log
