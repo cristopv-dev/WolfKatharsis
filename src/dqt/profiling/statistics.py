@@ -145,16 +145,33 @@ def profile_column(
     max_value: str | None = None
     mean: float | None = None
     median: float | None = None
+    std: float | None = None
+    q1: float | None = None
+    q3: float | None = None
+    outlier_count: int = 0
     min_length: int | None = None
     max_length: int | None = None
 
     if inferred == "numeric":
         numeric = pd.to_numeric(non_missing, errors="coerce")
+        finite = numeric[np.isfinite(numeric)]
         if bool(numeric.notna().any()):
             min_value = _format_number(float(numeric.min()))
             max_value = _format_number(float(numeric.max()))
             mean = round(float(numeric.mean()), 10)
             median = round(float(numeric.median()), 10)
+        if bool(finite.size):
+            std = round(float(finite.std(ddof=1)), 10) if finite.size > 1 else None
+            q1 = round(float(finite.quantile(0.25)), 10)
+            q3 = round(float(finite.quantile(0.75)), 10)
+            iqr = q3 - q1
+            if iqr > 0:
+                outlier_count = int(
+                    (
+                        (finite < q1 - 1.5 * iqr)
+                        | (finite > q3 + 1.5 * iqr)
+                    ).sum()
+                )
     elif inferred == "datetime":
         cleaned = non_missing.map(
             lambda value: value.strip() if isinstance(value, str) else value
@@ -183,6 +200,10 @@ def profile_column(
         max_value=max_value,
         mean=mean,
         median=median,
+        std=std,
+        q1=q1,
+        q3=q3,
+        outlier_count=outlier_count,
         min_length=min_length,
         max_length=max_length,
     )

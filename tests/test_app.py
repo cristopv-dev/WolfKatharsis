@@ -106,11 +106,11 @@ def test_app_demo_clean_shows_dashboard(tmp_path, monkeypatch) -> None:
 
 def test_app_placeholder_section_is_clear(tmp_path, monkeypatch) -> None:
     at = _app(tmp_path, monkeypatch)
-    _go_to(at, "Data Profiling")
+    _go_to(at, "Incidencias")
 
     text = _text(at)
     assert "en preparación" in text.lower()
-    assert "Por columna" in text
+    assert "Incidencias" in text
 
 
 def test_app_switching_pages_does_not_reanalyze(tmp_path, monkeypatch) -> None:
@@ -125,6 +125,7 @@ def test_app_switching_pages_does_not_reanalyze(tmp_path, monkeypatch) -> None:
     assert len(HistoryStore().recent()) == 1
 
     _go_to(at, "Dashboard")
+    _go_to(at, "Data Profiling")
     _go_to(at, "Analizar datos")
 
     assert len(HistoryStore().recent()) == 1

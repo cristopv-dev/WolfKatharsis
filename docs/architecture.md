@@ -103,7 +103,9 @@ source (path/bytes)
 - Boolean-like values (`true/false/yes/no/y/n`) are detected before numeric.
 - Datetime inference requires every non-missing value to be date-like and parseable with `format="mixed"`.
 
-`ColumnProfile` includes inferred type, row count, missing count/percent, unique count, cardinality (unique count / row count), min/max (numeric/datetime), numeric mean/median, and text min/max length. Inappropriate statistics are left null (e.g., no mean for text, no lengths for numeric).
+`ColumnProfile` includes inferred type, row count, missing count/percent, unique count, cardinality (unique count / row count), min/max (numeric/datetime), numeric mean/median/std/Q1/Q3, exploratory IQR outlier count, and text min/max length. Inappropriate statistics are left null (e.g., no mean for text, no lengths for numeric).
+
+`profiling/details.py` derives aggregation-ready `ColumnDetail` objects: numeric histograms, top categorical frequencies plus an "Otros" bucket, monthly date periods, invalid/ambiguous date counts, and per-column finding counts. These are aggregates only; the result never stores original cell values or row samples.
 
 Cardinality is explicitly `unique_count / row_count`, so missing values reduce it; `unique_count` remains the absolute distinct count.
 

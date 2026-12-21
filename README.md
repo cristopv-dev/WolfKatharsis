@@ -34,7 +34,8 @@ Typical uses:
 - CSV reading with delimiter and encoding detection (UTF-8, UTF-8 BOM, Windows-1252, Latin-1 fallback).
 - XLSX reading with sheet selection; header normalization for blank/unnamed columns.
 - Configurable maximum file size and row count.
-- Column profiling: inferred type, rows, missing count/percent, unique count, cardinality, min/max, numeric mean/median, and text length extremes.
+- Column profiling: inferred type, rows, missing count/percent, unique count, cardinality, min/max, numeric mean/median/std/quartiles and exploratory IQR outlier count; text length extremes.
+- Data Profiling: aggregate summary, filterable/sortable column table, numeric histograms, categorical frequencies, temporal periods, quartiles/outliers, invalid/ambiguous date counts and per-column findings, all from the last analysis without re-reading the file.
 - Rules:
   - missing values (nulls, empty strings, whitespace-only strings);
   - exact duplicate rows (counting only extra rows);
@@ -87,6 +88,7 @@ data-quality-toolkit/
 │   │   ├── charts.py                # Altair charts fed by real analysis data
 │   │   ├── components.py            # KPI/header/download presentation helpers
 │   │   ├── labels.py                # Spanish labels and filter options
+│   │   ├── profiling.py             # Data Profiling page and table helpers
 │   │   └── __init__.py
 │   ├── ingestion/
 │   │   ├── csv_reader.py
@@ -95,6 +97,7 @@ data-quality-toolkit/
 │   │   └── __init__.py              # read_table dispatcher
 │   ├── profiling/
 │   │   ├── statistics.py            # missing mask, type inference, profiles
+│   │   ├── details.py               # aggregate numeric/categorical/date details
 │   │   ├── profiler.py              # public profiling facade
 │   │   └── __init__.py
 │   ├── rules/
@@ -121,7 +124,7 @@ data-quality-toolkit/
 └── .streamlit/config.toml
 ```
 
-Justified additions beyond the initial structure: `models.py` (shared result types), `quality.py` (score separated from rules), `rules/engine.py` (mask union and stable ordering), `rules/constant_columns.py` (rule E), `ingestion/names.py` (consistent column normalization) and the package `__init__` exports. These keep the engine testable and the interface independent.
+Justified additions beyond the initial structure: `models.py` (shared result types), `quality.py` (score separated from rules), `rules/engine.py` (mask union and stable ordering), `rules/constant_columns.py` (rule E), `ingestion/names.py` (consistent column normalization), `profiling/details.py` (aggregation-ready column details) and `ui/profiling.py` (Data Profiling presentation/table helpers), plus the package `__init__` exports. These keep the engine testable and the interface independent.
 
 Data flow:
 
@@ -187,7 +190,7 @@ Dashboard:
 streamlit run app.py
 ```
 
-Open the local URL shown by Streamlit, choose a section from the sidebar, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use the filters and download buttons to export reports. The dashboard ships with functional **Dashboard** and **Analizar datos** sections; the other sections are clearly marked as prepared for later development.
+Open the local URL shown by Streamlit, choose a section from the sidebar, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use **Data Profiling** to explore the loaded result, **Analizar datos** for the score/columns/issues/report exports, and the filters/downloads as applicable. The dashboard ships with functional **Dashboard**, **Analizar datos** and **Data Profiling** sections; the other sections are clearly marked as prepared for later development.
 
 The dashboard sidebar also has a **Datos de prueba** expander with two synthetic datasets (`dirty` and `clean`). **Cargar y analizar datos de prueba** runs the analysis locally and shows the synthetic-data banner; the same expander provides **Descargar CSV** and **Descargar XLSX** so you can inspect or upload the files separately.
 
@@ -285,9 +288,9 @@ The dashboard also generates synthetic demo datasets: `dirty` (12 rows × 9 colu
 python -m pytest -q
 ```
 
-The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only behavior, the synthetic samples, the dashboard `AppTest` (including the demo dirty/clean flow, incident filters and page-navigation behavior), the starter launcher in source mode, and the portable entry `--check`.
+The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only behavior, the synthetic samples, the dashboard `AppTest` (including the demo dirty/clean flow, incident filters, Data Profiling navigation/column selection and page-navigation behavior), the starter launcher in source mode, and the portable entry `--check`.
 
-At the time of writing, the suite passes locally (83 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
+At the time of writing, the suite passes locally (89 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
 
 ## 12. Privacy and security
 

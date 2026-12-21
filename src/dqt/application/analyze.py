@@ -10,6 +10,7 @@ from ..errors import DataQualityError, EmptyDatasetError
 from ..ingestion import read_table
 from ..models import Dataset, QualityResult
 from ..profiling import profile_dataframe
+from ..profiling.details import build_column_details
 from ..quality import compute_quality_components
 from ..rules.engine import run_rules
 
@@ -34,6 +35,7 @@ def analyze_dataset(
     profiles = profile_dataframe(frame)
     outcome = run_rules(frame)
     components = compute_quality_components(frame, outcome)
+    details = build_column_details(frame, profiles, outcome.findings)
 
     return QualityResult(
         file_name=dataset.file_name,
@@ -46,6 +48,7 @@ def analyze_dataset(
         components=components,
         generated_at=datetime.now().astimezone(),
         engine_version=ENGINE_VERSION,
+        column_details=details,
     )
 
 

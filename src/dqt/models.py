@@ -37,8 +37,41 @@ class ColumnProfile:
     max_value: str | None = None
     mean: float | None = None
     median: float | None = None
+    std: float | None = None
+    q1: float | None = None
+    q3: float | None = None
+    outlier_count: int = 0
     min_length: int | None = None
     max_length: int | None = None
+
+
+@dataclass(frozen=True)
+class Histogram:
+    """Bin edges and counts for a numeric histogram."""
+
+    edges: tuple[float, ...]
+    counts: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ColumnDetail:
+    """Aggregation-ready profiling detail for one column.
+
+    Only aggregates are stored: no original cell values or row samples. The
+    histogram and value frequencies are safe to render in the local UI.
+    """
+
+    profile: ColumnProfile
+    kind: str
+    histogram: Histogram | None = None
+    values: tuple[tuple[str, int], ...] = ()
+    other_count: int = 0
+    value_total: int = 0
+    period_counts: tuple[tuple[str, int], ...] = ()
+    invalid_count: int = 0
+    ambiguous_count: int = 0
+    finding_count: int = 0
+    finding_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +121,7 @@ class QualityResult:
     components: QualityComponents
     generated_at: datetime
     engine_version: str
+    column_details: tuple[ColumnDetail, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -29,6 +29,7 @@ from dqt.ui.charts import (
     types_chart,
 )
 from dqt.ui.components import downloads, kpi_grid, page_header, placeholder
+from dqt.ui.profiling import render_data_profiling
 from dqt.ui.labels import (
     category_label,
     category_options,
@@ -449,10 +450,6 @@ def _render_analyzer() -> None:
 
 
 PLACEHOLDERS = {
-    "Data Profiling": (
-        "El perfilado detallado por columna y sus distribuciones estarán en esta sección.",
-        "Ya puedes revisar el perfilado actual en «Analizar datos → Por columna».",
-    ),
     "Incidencias": (
         "La página completa de incidencias, priorización y acciones recomendadas estará aquí.",
         "Las incidencias y filtros disponibles están en «Analizar datos → Incidencias».",
@@ -566,5 +563,7 @@ if page == "Dashboard":
     render_dashboard()
 elif page == "Analizar datos":
     _render_analyzer()
+elif page == "Data Profiling":
+    render_data_profiling(st.session_state.get("result"))
 else:
     _render_placeholder(page)

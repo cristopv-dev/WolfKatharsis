@@ -7,7 +7,7 @@ from collections import Counter
 import altair as alt
 import pandas as pd
 
-from ..models import QualityResult
+from ..models import ColumnDetail, QualityResult
 from ..reporting.report_builder import build_report
 from .labels import CATEGORY_LABELS, SEVERITY_LABELS
 
@@ -244,4 +244,103 @@ def components_chart(result: QualityResult) -> alt.Chart:
         ],
     ).properties(height=280).encode(
         y=alt.Y("componente:N", sort="-x", title=None)
+    )
+
+
+def numeric_histogram_data(detail: ColumnDetail) -> pd.DataFrame:
+    """Return histogram rows for a numeric column detail."""
+
+    if detail.histogram is None:
+        return pd.DataFrame(columns=["intervalo", "centro", "conteo"])
+    rows = []
+    for index, count in enumerate(detail.histogram.counts):
+        start = detail.histogram.edges[index]
+        end = detail.histogram.edges[index + 1]
+        rows.append(
+            {
+                "intervalo": f"{start:.10g}–{end:.10g}",
+                "centro": (start + end) / 2,
+                "conteo": count,
+            }
+        )
+    return pd.DataFrame(rows, columns=["intervalo", "centro", "conteo"])
+
+
+def numeric_histogram_chart(detail: ColumnDetail) -> alt.Chart | None:
+    """Return a numeric histogram, or None when there is no numeric data."""
+
+    data = numeric_histogram_data(detail)
+    if data.empty:
+        return None
+    return (
+        alt.Chart(data)
+        .mark_bar(cursor="pointer")
+        .encode(
+            x=alt.X("centro:Q", title="Valor"),
+            y=alt.Y("conteo:Q", title="Frecuencia"),
+            tooltip=[
+                alt.Tooltip("intervalo:N", title="Intervalo"),
+                alt.Tooltip("conteo:Q", title="Frecuencia"),
+            ],
+        )
+        .properties(height=320)
+    )
+
+
+def categorical_frequency_data(detail: ColumnDetail) -> pd.DataFrame:
+    """Return top category counts plus an optional other bucket."""
+
+    rows = [{"valor": value, "frecuencia": count} for value, count in detail.values]
+    if detail.other_count:
+        rows.append({"valor": "Otros", "frecuencia": detail.other_count})
+    return pd.DataFrame(rows, columns=["valor", "frecuencia"])
+
+
+def categorical_frequency_chart(detail: ColumnDetail) -> alt.Chart | None:
+    """Return a category frequency chart, or None when there is no data."""
+
+    data = categorical_frequency_data(detail)
+    if data.empty:
+        return None
+    return (
+        alt.Chart(data)
+        .mark_bar(cursor="pointer")
+        .encode(
+            x=alt.X("frecuencia:Q", title="Frecuencia"),
+            y=alt.Y("valor:N", title=None, sort="-x"),
+            tooltip=[
+                alt.Tooltip("valor:N", title="Valor"),
+                alt.Tooltip("frecuencia:Q", title="Frecuencia"),
+            ],
+        )
+        .properties(height=420)
+    )
+
+
+def temporal_distribution_data(detail: ColumnDetail) -> pd.DataFrame:
+    """Return period counts for a date-like column detail."""
+
+    rows = [{"periodo": period, "conteo": count} for period, count in detail.period_counts]
+    return pd.DataFrame(rows, columns=["periodo", "conteo"])
+
+
+def temporal_distribution_chart(detail: ColumnDetail) -> alt.Chart | None:
+    """Return a temporal frequency chart, or None when there is no data."""
+
+    data = temporal_distribution_data(detail)
+    if data.empty:
+        return None
+    labels = data["periodo"].tolist()
+    return (
+        alt.Chart(data)
+        .mark_bar(cursor="pointer")
+        .encode(
+            x=alt.X("periodo:N", title="Periodo", sort=labels),
+            y=alt.Y("conteo:Q", title="Registros"),
+            tooltip=[
+                alt.Tooltip("periodo:N", title="Periodo"),
+                alt.Tooltip("conteo:Q", title="Registros"),
+            ],
+        )
+        .properties(height=320)
     )
