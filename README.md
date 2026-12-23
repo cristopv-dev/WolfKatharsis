@@ -2,7 +2,7 @@
 
 **Data Quality Toolkit (DQT)** is a local, open-source Python tool for profiling CSV and Excel files, running explicit data-quality checks, and generating downloadable HTML/Excel reports. It is designed as a practical toolkit for business analysts, not as a broad data-platform framework.
 
-The project is 100% local: no file contents leave the machine, no external services are called, and no telemetry is collected. All examples and tests use synthetic data.
+The project is designed to run locally: no file contents are sent out, no external services are called, and no telemetry is collected. All examples and tests use synthetic data.
 
 - **Engine:** Python + Pandas, independent of the interface.
 - **Interfaces:** Streamlit dashboard, CLI, lightweight starter and single-file portable build (`DQT_Portable.exe`).
@@ -36,6 +36,9 @@ Typical uses:
 - Configurable maximum file size and row count.
 - Column profiling: inferred type, rows, missing count/percent, unique count, cardinality, min/max, numeric mean/median/std/quartiles and exploratory IQR outlier count; text length extremes.
 - Data Profiling: aggregate summary, filterable/sortable column table, numeric histograms, categorical frequencies, temporal periods, quartiles/outliers, invalid/ambiguous date counts and per-column findings, all from the last analysis without re-reading the file.
+- Extended diagnostics (Fase 7.1, non-destructive): missing-pattern combinations, per-column Unicode/whitespace/NFKC counts, MAD and MAD outlier counts, exploratory correlations and functional dependencies, and XLSX structural metadata (merged cells, possible title rows, blank/duplicate headers, separator rows).
+- Contracts: declarative JSON validation for the current in-memory dataset (`not_null`, `unique`, `min`, `max`, `allowed_values`, `regex`, `type`), with counts and metadata only; it never modifies data or the Quality Score.
+- Transformaciones (Fase 7.2, controlled scope): declarative plans of deterministic operations (trim, whitespace normalization, Unicode NFKC/NFC/NFD, column-name normalization with deterministic collision suffixes, and explicit type conversion), a preview with row/cell counts and bounded before/after examples, explicit approval, application only to an in-memory copy, post-validation, and metadata-only audit. No automatic cleaning, imputation, deduplication, export or overwrite.
 - Rules:
   - missing values (nulls, empty strings, whitespace-only strings);
   - exact duplicate rows (counting only extra rows);
@@ -46,6 +49,10 @@ Typical uses:
 - Structured findings with code, rule, category, column, severity, affected count, description, explanation, recommendation and optional row references.
 - Heuristic 0–100 score using `Q = 100 × (1 − 0.4N − 0.3D − 0.2T − 0.1C)`, with normalized, non-overlapping category masks.
 - Streamlit dashboard with KPI cards, column table, severity/category filters, issue detail, score explanation and HTML/Excel downloads.
+- Incidencias: stable IDs, severity/category/column/state filters, search and sorting, severity/category/column charts, incident detail with explanation, recommendation and technical data, affected row indices when the engine provides them, and pending/reviewed state in session without re-analysis. The page explicitly distinguishes reviewed from corrected data.
+- Historial: metadata plus aggregated findings in local SQLite, same-dataset/version comparisons, new/resolved/persistent incidents, dimension deltas, score and issue-count evolution, and individual deletion with confirmation.
+- Reportes: executive/technical preview from the real analysis, score/issue/profile summaries, HTML/Excel exports, and a disabled sample-annex option because original data is never exported.
+- Configuración: active rules, reference thresholds, session preferences (language, CSV separator), persisted local retention and local storage/limits. Language and CSV separator are session-only; retention persists locally. Preferences do not alter the engine's rule set or scores.
 - CLI for repeatable local runs.
 - HTML report with summary, score, profile table and filterable issue cards.
 - Excel report with `Resumen`, `Perfilado` and `Incidencias` sheets.
@@ -67,16 +74,26 @@ data-quality-toolkit/
 ├── app.py                         # Streamlit dashboard
 ├── main.py                        # CLI
 ├── IniciarDQT.py                  # launcher source
-├── IniciarDQT.exe                 # lightweight starter (launcher)
+├── IniciarDQT.exe                 # lightweight starter (launcher; build output, not versioned)
 ├── build_exe.bat                  # rebuild the lightweight launcher
 ├── standalone_entry.py            # PyInstaller entry for the portable build
-├── DQT_Portable.exe               # single-file portable build
+├── DQT_Portable.exe               # single-file portable build (build output, not versioned)
 ├── build_portable.bat             # rebuild the portable build
 ├── pyproject.toml
-├── requirements.txt
+├── uv.lock                       # locked dependencies of the dev environment
 ├── .gitignore
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml
+│   │   └── feature_request.yml
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/
+│       └── ci.yml                # CI: 3 OS × Python 3.11–3.14
 ├── LICENSE
 ├── README.md
+├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── SECURITY.md
 ├── src/dqt/
 │   ├── config.py                  # paths, limits, score weights
 │   ├── demo_data.py               # synthetic clean/dirty datasets and bytes
@@ -87,8 +104,22 @@ data-quality-toolkit/
 │   ├── ui/
 │   │   ├── charts.py                # Altair charts fed by real analysis data
 │   │   ├── components.py            # KPI/header/download presentation helpers
+│   │   ├── theme.py                 # shared Stitch-derived visual system and tokens
 │   │   ├── labels.py                # Spanish labels and filter options
 │   │   ├── profiling.py             # Data Profiling page and table helpers
+│   │   ├── diagnostics.py           # extended diagnostics UI
+│   │   ├── contracts.py             # declarative contracts page
+│   │   ├── transforms.py             # plan/preview/apply-on-copy page
+│   │   ├── incidents.py             # Incidencias page and chart helpers
+│   │   ├── history.py               # Historial page and comparison UI
+│   │   ├── reports.py               # Reportes preview/export page
+│   │   ├── configuration.py         # Configuración rules/settings page
+│   │   └── __init__.py
+│   ├── incidents/
+│   │   ├── logic.py                 # stable IDs, filters, sorting, state, stats
+│   │   └── __init__.py
+│   ├── history/
+│   │   ├── comparison.py            # comparison scope, dimensions, incident sets
 │   │   └── __init__.py
 │   ├── ingestion/
 │   │   ├── csv_reader.py
@@ -98,7 +129,27 @@ data-quality-toolkit/
 │   ├── profiling/
 │   │   ├── statistics.py            # missing mask, type inference, profiles
 │   │   ├── details.py               # aggregate numeric/categorical/date details
+│   │   ├── diagnostics.py           # missing/Unicode/MAD/dependency/Excel aggregates
 │   │   ├── profiler.py              # public profiling facade
+│   │   └── __init__.py
+│   ├── contracts/
+│   │   └── __init__.py              # declarative rules and non-mutating validation
+│   ├── operations/
+│   │   ├── spec.py                  # operation/parameter contracts
+│   │   ├── registry.py              # catalog and validated application
+│   │   ├── text.py                  # trim/whitespace/Unicode/column names
+│   │   ├── types.py                 # explicit type conversion
+│   │   └── __init__.py
+│   ├── pipeline/
+│   │   ├── plan.py                  # declarative plans, approval and lifecycle
+│   │   ├── engine.py                # copy-only execution, post-validation and audit hooks
+│   │   └── __init__.py
+│   ├── preview/
+│   │   ├── build.py                 # non-mutating simulation and counts
+│   │   ├── model.py                 # preview/result/example models
+│   │   └── __init__.py
+│   ├── audit/
+│   │   ├── store.py                 # metadata-only audit records/SQLite
 │   │   └── __init__.py
 │   ├── rules/
 │   │   ├── base.py                  # Rule/RuleFinding contract
@@ -114,9 +165,9 @@ data-quality-toolkit/
 │   │   ├── html_exporter.py         # standalone HTML
 │   │   ├── excel_exporter.py        # XLSX with formula protection
 │   │   └── __init__.py
-│   └── storage/
-│       ├── history.py               # SQLite metadata
-│       └── __init__.py
+│   ├── storage/
+│   │   ├── history.py               # SQLite metadata and aggregated findings
+│   │   └── __init__.py
 ├── tests/
 ├── sample_data/
 ├── docs/
@@ -124,7 +175,7 @@ data-quality-toolkit/
 └── .streamlit/config.toml
 ```
 
-Justified additions beyond the initial structure: `models.py` (shared result types), `quality.py` (score separated from rules), `rules/engine.py` (mask union and stable ordering), `rules/constant_columns.py` (rule E), `ingestion/names.py` (consistent column normalization), `profiling/details.py` (aggregation-ready column details) and `ui/profiling.py` (Data Profiling presentation/table helpers), plus the package `__init__` exports. These keep the engine testable and the interface independent.
+Justified additions beyond the initial structure: `models.py` (shared result types), `quality.py` (score separated from rules), `rules/engine.py` (mask union and stable ordering), `rules/constant_columns.py` (rule E), `ingestion/names.py` (consistent column normalization), `profiling/details.py` (aggregation-ready column details), `profiling/diagnostics.py` (missing patterns, Unicode counts, MAD, exploratory dependencies and Excel structure aggregates), `contracts/__init__.py` (declarative, non-mutating validation), `operations/` (operation/parameter contracts, deterministic text/type operations and catalog), `pipeline/` (declarative plans, explicit approval, copy-only execution, post-validation and audit hooks), `preview/` (non-mutating simulation with counts and bounded examples), `audit/store.py` (metadata-only audit records and optional separate SQLite table), `ui/transforms.py` (plan/preview/apply-on-copy workspace), `incidents/logic.py` (stable incident IDs, filters, sorting, state and stats), `ui/profiling.py` (Data Profiling presentation/table helpers), `ui/diagnostics.py` (extended diagnostics presentation), `ui/contracts.py` (contracts workspace), `ui/incidents.py` (Incidencias presentation), `ui/theme.py` (shared design tokens and KPI/badge/table utilities), `ui/reports.py` (Reportes preview/export page), `ui/configuration.py` (Configuración preferences and local retention) and `ui/history.py` (Historial presentation), plus the package `__init__` exports. These keep the engine testable and the interface independent.
 
 Data flow:
 
@@ -134,15 +185,15 @@ Data flow:
 4. **Run rules**; each rule returns findings plus exact cell/row masks.
 5. **Union masks by category** so a cell/row is not counted twice within its category.
 6. **Compute** N, D, T and C, then the 0–100 score.
-7. **Report** through HTML/Excel or the Streamlit UI; optionally store metadata in SQLite.
+7. **Report** through HTML/Excel or the Streamlit UI; optionally store metadata, a content hash and aggregated findings in SQLite.
 
 The engine never receives a writable handle to the original file. CSV/Excel data is read into memory; exports are written separately.
 
-Detailed design and rule documentation: [`docs/architecture.md`](docs/architecture.md), [`docs/quality_rules.md`](docs/quality_rules.md), [`docs/limitations.md`](docs/limitations.md), and [`docs/audit_stage0.md`](docs/audit_stage0.md).
+Detailed design and rule documentation: [`docs/architecture.md`](docs/architecture.md), [`docs/design_system.md`](docs/design_system.md), [`docs/quality_rules.md`](docs/quality_rules.md), [`docs/limitations.md`](docs/limitations.md), [`docs/privacy_retention.md`](docs/privacy_retention.md), [`docs/fase6_historial.md`](docs/fase6_historial.md) and [`docs/audit_stage0.md`](docs/audit_stage0.md).
 
 ## 6. Technologies
 
-- Python 3.11+ (developed/tested with 3.14.3 in the project venv).
+- Python 3.11–3.14 (declared); only 3.14.3 has been verified in the project venv.
 - pandas 3.x (tested with 3.1.2).
 - openpyxl 3.x (tested with 3.1.5) for XLSX.
 - Streamlit 1.x (tested with 1.68.0) for the local dashboard.
@@ -155,34 +206,125 @@ No paid services, API keys, wallets or cloud dependencies are used.
 
 ## 7. Requirements
 
-- Python 3.11–3.14 (the project declares `>=3.11,<3.15`).
-- Free dependencies listed in `requirements.txt` / `pyproject.toml`.
+- Python 3.11–3.14 is declared by the project; only Python 3.14.3 has been verified in this environment. Other versions are not claimed as compatible until they are tested or pass CI.
+- Free dependencies are declared in `pyproject.toml` (canonical). `requirements.txt` was removed in P0.2 because `pyproject.toml` is the source of truth; there is no duplicate requirements manifest. Install with `.[dev,app]` for development or `.[build]` for PyInstaller builds.
 - Approximately 50 MB default input limit per file, configurable with `DQT_MAX_FILE_MB` or `--max-mb`.
 - Optional local SQLite history (standard library; no server).
 
 ## 8. Installation
 
-Using [uv](https://docs.astral.sh/uv/) (recommended in this environment):
+Using [uv](https://docs.astral.sh/uv/) (recommended; `pyproject.toml` is canonical):
 
 ```bat
-cd C:\Users\Zhafx\Desktop\DataQualityToolkit
 uv venv
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,app]"
 ```
 
-Using standard Python/pip:
+The project includes `uv.lock`, which locks the resolved dependencies of the development environment so they can be reproduced. Keep it synchronized with the dependencies declared in `pyproject.toml`: when those change, regenerate it with `uv lock` instead of editing it by hand:
 
 ```bat
-cd C:\Users\Zhafx\Desktop\DataQualityToolkit
+uv lock
+uv sync --locked
+```
+
+`uv lock` resolves dependencies from `pyproject.toml` and may require network access. `uv sync --locked` installs from the lock file and fails if the lock is out of date with `pyproject.toml`. `uv sync --extra dev` is a development flow that also resolves dependencies and may require network access if the packages are not available locally; it is not a locked install.
+
+Using standard Python/pip (alternative):
+
+Windows:
+
+```bat
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -U pip
-pip install -e ".[dev]"
+pip install -e ".[dev,app]"
+```
+
+macOS/Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+pip install -e ".[dev,app]"
 ```
 
 The editable install exposes the `dqt` package from `src/`. If you prefer not to install, run from the project root with `PYTHONPATH=src` (or add `src` to `sys.path`).
 
-## 9. Execution
+## 9. Storage configuration
+
+DQT centralizes its storage paths to support different execution modes:
+
+### Execution modes
+
+| Mode | Data dir (`DQT_DATA_DIR`) | Reports dir (`DQT_REPORTS_DIR`) |
+|---|---|---|
+| **Source / editable** | `<repo>/.data` | `<repo>/reports` |
+| **Conventional install** | `%LOCALAPPDATA%\DQT`<br>`~/.local/share/dqt` (Linux)<br>`~/Library/Application Support/DQT` (macOS) | `<data_dir>/reports` |
+| **Portable (PyInstaller)** | Same as conventional (user data directory) | `<data_dir>/reports` |
+
+- **History** is stored in `<data_dir>/history.db` (SQLite, metadata only).
+- **Reports** are written as timestamped HTML/XLSX files in `<reports_dir>/`.
+
+### Environment variables
+
+Override the defaults per user:
+
+```bat
+set DQT_DATA_DIR=C:\my\data
+set DQT_REPORTS_DIR=C:\my\reports
+```
+
+```bash
+export DQT_DATA_DIR=/home/user/dqt_data
+export DQT_REPORTS_DIR=/home/user/dqt_reports
+```
+
+### CLI arguments
+
+Configure per execution:
+
+```bat
+python main.py input.csv --data-dir C:\my\data --reports-dir C:\my\reports --no-history
+python main.py input.csv --out ./custom_output --data-dir ./data
+```
+
+| Argument | Effect |
+|---|---|
+| `--data-dir` | Sets the history/database directory for this run |
+| `--reports-dir` | Sets the default reports directory (overridden by `--out`) |
+| `--out` | Overrides `--reports-dir` for this execution's report output |
+| `--no-history` | Skips history storage entirely |
+
+### Precedence
+
+CLI arguments > environment variables > mode defaults.
+
+### Examples
+
+```bat
+REM Use default locations for the modalidad
+python main.py data.csv
+
+REM Set locations via environment
+set DQT_DATA_DIR=D:\analisis\dqt_data
+set DQT_REPORTS_DIR=D:\analisis\dqt_reports
+python main.py data.csv
+
+REM Set locations per run
+python main.py data.csv --data-dir ./my_data --reports-dir ./my_reports
+
+REM Override reports output for a single run
+python main.py data.csv --out ./quick_reports --data-dir ./archive
+
+REM Skip history (useful for automated runs)
+python main.py data.csv --no-history
+
+REM Paths with spaces are supported
+python main.py "C:\My Data\file.csv" --data-dir "C:\My Data\DQT Data"
+```
+
+## 10. Execution
 
 Dashboard:
 
@@ -190,7 +332,13 @@ Dashboard:
 streamlit run app.py
 ```
 
-Open the local URL shown by Streamlit, choose a section from the sidebar, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use **Data Profiling** to explore the loaded result, **Analizar datos** for the score/columns/issues/report exports, and the filters/downloads as applicable. The dashboard ships with functional **Dashboard**, **Analizar datos** and **Data Profiling** sections; the other sections are clearly marked as prepared for later development.
+Or, with uv:
+
+```bat
+uv run streamlit run app.py
+```
+
+Open the local URL shown by Streamlit, choose a section from the sidebar, upload a `.csv` or `.xlsx`, choose a sheet for Excel, and press **Ejecutar análisis**. Use **Data Profiling** to explore the loaded result and its extended diagnostics (missing patterns, Unicode/whitespace, MAD, exploratory dependencies and XLSX structure), **Contratos** to validate the current in-memory dataset against a declarative JSON contract, **Transformaciones** to build a plan, preview exact row/cell changes with bounded examples, explicitly approve and apply it only to an in-memory copy, and review metadata-only audit records, **Incidencias** to filter, prioritize, inspect and mark incidents as reviewed, **Historial** to review previous analyses, compare two versions of the same dataset, follow score/issue trends and delete individual records with confirmation, **Reportes** to preview and export the analysis as HTML/Excel, **Configuración** to review rules and session preferences, and **Analizar datos** for the score/columns/issues/report exports. All nine sections are functional; **Configuración** preferences are session-only and do not alter the engine's rules or scores.
 
 The dashboard sidebar also has a **Datos de prueba** expander with two synthetic datasets (`dirty` and `clean`). **Cargar y analizar datos de prueba** runs the analysis locally and shows the synthetic-data banner; the same expander provides **Descargar CSV** and **Descargar XLSX** so you can inspect or upload the files separately.
 
@@ -233,10 +381,20 @@ IniciarDQT.exe --no-browser --port 8765
 
 Rebuild the executable after changing the launcher:
 
+Windows:
+
 ```bat
-uv pip install --python .venv\Scripts\python.exe pyinstaller
+uv pip install --python .venv\Scripts\python.exe ".[build]"
 build_exe.bat
 ```
+
+macOS/Linux:
+
+```bash
+uv pip install --python .venv/bin/python ".[build]"
+```
+
+The repository's `.bat` build scripts are Windows-only; on macOS/Linux use PyInstaller with a platform-specific command or script.
 
 `build_exe.bat` runs PyInstaller in one-file/console mode, copies `dist\IniciarDQT.exe` to the project root, and cleans temporary build folders. The built launcher was verified with `--check` and by starting the real server and receiving HTTP 200 on `/_stcore/health` and `/`.
 
@@ -263,14 +421,24 @@ DQT_Portable.exe --no-browser --port 8775
 
 Rebuild:
 
+Windows:
+
 ```bat
-uv pip install --python .venv\Scripts\python.exe pyinstaller
+uv pip install --python .venv\Scripts\python.exe ".[build]"
 build_portable.bat
 ```
 
+macOS/Linux:
+
+```bash
+uv pip install --python .venv/bin/python ".[build]"
+```
+
+The repository's `.bat` build scripts are Windows-only; on macOS/Linux use PyInstaller with a platform-specific command or script.
+
 `build_portable.bat` runs PyInstaller with the required Streamlit/data collections, copies `dist\DQT_Portable.exe` to the project root, and cleans temporary folders. The final executable was tested with `.venv` hidden: it started, served HTTP 200 on `/_stcore/health` and `/`, and `--check` reported `frozen: True` with the project root next to the exe.
 
-## 10. Example analysis
+## 11. Example analysis
 
 The repository includes synthetic samples:
 
@@ -282,31 +450,153 @@ Run the dirty sample and inspect the generated `reports/dqt_report_dirty_*.html`
 
 The dashboard also generates synthetic demo datasets: `dirty` (12 rows × 9 columns, with intentional missing values, duplicates, invalid amounts, ambiguous dates, spacing/case issues and a constant column) and `clean` (12 rows × 8 columns, expected 100/0). Use **Datos de prueba** in the sidebar to load and analyze one without uploading, or download it as CSV/XLSX. The dirty demo is useful to see every rule family; the clean demo shows a 100/100 result.
 
-## 11. Tests
+## 12. Tests
 
 ```bat
-python -m pytest -q
+uv run pytest -q
 ```
 
-The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only behavior, the synthetic samples, the dashboard `AppTest` (including the demo dirty/clean flow, incident filters, Data Profiling navigation/column selection and page-navigation behavior), the starter launcher in source mode, and the portable entry `--check`.
+If you use an active project virtual environment, the equivalent command is `python -m pytest -q`.
 
-At the time of writing, the suite passes locally (89 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
+The suite covers CSV encodings/delimiters/empty files/size limits, XLSX sheets/unnamed columns/empty sheets/invalid files, profiling, missing values, exact/partial duplicates, data types/ambiguous dates, formatting/constant columns, score math and non-double-counting, HTML/Excel exports, formula protection, source immutability, large input within limits, history metadata-only schema, content hashes and aggregated findings, comparison scope/rejection, new/resolved/persistent sets, dimension deltas, evolution grouping, record deletion, retention 30/90/unlimited, boundary/invalid timestamps, atomic cleanup failure and idempotent runs, the Fase 7.2 plan/preview/copy-only execution/audit tests (including no original mutation, cancellation, approval/version binding, conversion failure, metadata-only SQLite audit and preview/apply count agreement), the synthetic samples, the dashboard `AppTest` (including the demo dirty/clean flow, incident filters/state persistence, Data Profiling navigation/column selection and extended diagnostics, Contract page validation with the current in-memory frame, Transformaciones preview/apply-on-copy flow, Reportes export actions with the sample annex disabled, Configuration session/retention persistence, history list/comparison/evolution, sidebar/page delete confirmation, retention cleanup, report min/max protection and the 10-row threshold), the starter launcher in source mode, and the portable entry `--check`.
 
-## 12. Privacy and security
+At the time of writing, the suite passes locally (201 tests). Test expectations are defined from intended behavior, not by replaying implementation details.
+
+## 13. Privacy and security
 
 - **Local processing:** CSV/XLSX bytes are read and processed in memory; no network calls are made by the application.
 - **No telemetry:** Streamlit usage statistics are disabled in `.streamlit/config.toml`; the project collects no analytics.
 - **No external services:** no APIs, credentials, wallets or cloud uploads.
 - **Input protection:** files are opened read-only; DQT never overwrites or edits them.
-- **Reports do not show cell values by default:** they include metadata, profiles and issue text/row references. The original values stay in the source file.
-- **History:** SQLite stores timestamp, file name, source type, sheet, dimensions, score and issue counts only. No data, values or samples are stored. History errors are non-fatal.
+- **Reports do not show cell values by default:** they include metadata, profiles and issue text/row references. HTML, Excel and Data Profiling mask `min`/`max` for datasets below 10 rows and explain it; `mean`/`median` may remain visible. Row references and key columns can enable indirect re-identification in small or singular datasets; hiding `min`/`max` does not make a report anonymous, and the 10-row threshold is exposure reduction, not an anonymization guarantee. The original values stay in the source file.
+- **History:** SQLite stores timestamp, file name, source type, sheet, dimensions, score, issue counts, a content hash and aggregated findings, plus an additive retention setting. No data, cell values or samples are stored. File names/sheet names can still be identifying. History errors are non-fatal.
+- **Retention and deletion:** retention can be 30, 90 days or unlimited; cleanup is atomic, idempotent and skips naive/invalid timestamps. Persisted 0/negative or unrecognized retention values raise a controlled HistoryError instead of silently changing the policy; a missing key defaults to 90. Both the sidebar and Historial require an explicit confirmation bound to the currently selected record and its findings; changing the selection clears the confirmation, deleting resets it, and cancel leaves the history intact.
 - **Excel safety:** text values starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with an apostrophe to reduce formula-injection risk. HTML is escaped.
 - **Limits:** configurable file size and row caps; invalid files produce controlled errors without stack traces in the UI/CLI.
 - **Synthetic data:** all bundled examples and tests are synthetic.
 
 This is a privacy-conscious design, not a guarantee against every misuse. Review the code and your organization's policies before processing sensitive files.
 
-## 13. Limitations
+## 14. History management (Fase 2B.5)
+
+DQT includes a complete history management subsystem to detect legacy SQLite history databases, create verified backups, migrate histories to the current location, and verify migrations.
+
+### 14.1 CLI commands
+
+Four new subcommands are available:
+
+| Command | Purpose |
+|---------|---------|
+| `dqt detect-history` | Scans known legacy locations for DQT history databases, shows validity and metadata |
+| `dqt backup-history <source> [--backup-dir DIR]` | Creates a verified backup of a history database |
+| `dqt migrate-history <source> <dest> [--backup-dir DIR]` | Migrates a legacy history to the current location (transactional, with mandatory backup and pre-commit verification) |
+| `dqt verify-migration <source> <dest>` | Verifies integrity and equivalence between two history databases |
+
+#### Examples
+
+```bat
+REM Detect legacy histories
+dqt detect-history
+
+REM Create a backup of the current history
+dqt backup-history --source .data/history.db --backup-dir ./backups
+
+REM Create a backup of a legacy history
+dqt backup-history --source "C:\Old\DQT\history.db"
+
+REM Migrate a legacy history to the current location
+dqt migrate-history --source "C:\Old\DQT\history.db" --dest ".data/history.db"
+
+REM Migrate with custom backup directory
+dqt migrate-history --source "C:\Old\DQT\history.db" --dest ".data/history.db" --backup-dir "./migration_backups"
+
+REM Verify a migration
+dqt verify-migration --source "C:\Old\DQT\history.db" --dest ".data/history.db"
+
+REM Non-interactive migration (for scripts)
+dqt migrate-history --source legacy.db --dest current.db --yes
+```
+
+#### Backward compatibility
+
+The original positional-argument CLI still works for the `analyze` command:
+
+```bat
+REM Both forms work
+dqt analyze sample_data/dirty_dataset.csv --format both
+dqt sample_data/dirty_dataset.csv --format both
+```
+
+### 14.2 Streamlit interface
+
+A **Gestión de Historiales** section is integrated into the **Configuración** page, organized in four tabs:
+
+1. **Detectar** — Lists all detected legacy histories with path, validity, analysis/findings counts, size, and last activity date.
+2. **Backup** — Specify a history file and optional backup directory; creates a verified backup with integrity check and content comparison.
+3. **Migrar** — Select source and destination, review a summary, confirm explicitly, then execute. Shows backup location and migrated counts on success.
+4. **Verificar** — Independent verification of integrity and equivalence between two history databases.
+
+Safety rules in the UI:
+- No operation runs on app start or tab switch
+- Migration requires explicit checkbox confirmation before execution
+- Streamlit reruns never trigger duplicate operations
+- No sensitive data (cell values, row samples) is displayed
+- Destination with existing data is never overwritten
+- Original histories and backups are never auto-deleted
+
+### 14.3 Technical details
+
+**Detection** scans known historical locations (previous DQT data directories, portable build locations, user profile directories). Each candidate is validated for schema completeness (`analyses`, `analysis_findings`, `app_settings` tables) and reported with metadata.
+
+**Backup** creates a timestamped copy, runs `PRAGMA integrity_check`, and verifies content equivalence (row counts, hashes) between source and backup. The backup filename format is `history_backup_YYYYMMDD_HHMMSS.db`.
+
+**Migration** is fully transactional:
+1. Validates both source and destination schemas
+2. Checks destination is empty (zero rows in all three tables)
+3. Creates a mandatory verified backup of the source
+4. Begins a SQLite transaction
+5. Copies `analyses`, `analysis_findings`, and `app_settings` with ID preservation
+6. Runs `verify_migration()` inside the transaction (before COMMIT)
+7. Commits only if verification passes; otherwise rolls back
+8. Destination is never modified on failure; backup is preserved
+
+**Verification** checks:
+- SQLite `integrity_check` on both databases
+- Schema compatibility
+- Row count equality for all three tables
+- Content equivalence via content hashes
+- Primary key (ID) preservation
+- `app_settings` value equivalence
+
+**Recovery limitations:**
+- If `COMMIT` fails (disk full, power loss, SQLite I/O error), the destination may contain partial data. The source and backup remain intact.
+- After a failed migration, the destination file may exist with partial writes. Delete it manually before retrying.
+- Abrupt process termination during migration leaves the transaction uncommitted (rolled back by SQLite on next connection); destination is clean.
+- WAL mode is not explicitly enabled; recovery behavior depends on SQLite's default journal mode.
+
+### 14.4 Restoring from backup
+
+If a migration fails or produces unexpected results:
+1. The original source history is unchanged (migration never modifies it)
+2. A verified backup exists at the path shown during migration/backup
+3. Copy the backup to the desired location manually:
+   ```bat
+   copy "C:\backups\history_backup_20241219_143022.db" ".data\history.db"
+   ```
+4. Verify with `dqt verify-migration <backup> <destination>`
+
+### 14.5 Difference summary
+
+| Operation | Modifies source? | Modifies destination? | Creates backup? | Requires confirmation? |
+|-----------|------------------|----------------------|-----------------|------------------------|
+| `detect-history` | No | No | No | No |
+| `backup-history` | No | No (creates new file) | Yes (is the operation) | No |
+| `migrate-history` | No | Yes (if confirmed) | Yes (mandatory) | Yes (explicit checkbox) |
+| `verify-migration` | No | No | No | No |
+
+---
+
+## 15. Limitations
 
 - The score is a heuristic triage signal, not a universal certification or a measure of business fitness.
 - Type inference uses pattern rules; identifiers with leading zeros are treated as text, and unusual formats may need review.
@@ -322,7 +612,7 @@ This is a privacy-conscious design, not a guarantee against every misuse. Review
 
 See `docs/limitations.md` for the full list.
 
-## 14. Roadmap
+## 16. Roadmap
 
 Possible, explicitly optional next steps:
 
@@ -334,9 +624,17 @@ Possible, explicitly optional next steps:
 
 No cloud service, paid dependency or external data sharing is planned.
 
-## 15. License
+## 17. License
 
 MIT License. See `LICENSE`.
+
+## 18. Guías de la comunidad
+
+Las contribuciones se aceptan mediante Issues y Pull Requests, sujetos a revisión. Antes de contribuir, consulta:
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — configuración del entorno, cómo ejecutar los tests y el proceso de contribución.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — el Contributor Covenant v2.1 que sigue este proyecto.
+- [SECURITY.md](SECURITY.md) — estado y política de reporte de vulnerabilidades.
 
 ---
 
@@ -347,18 +645,40 @@ MIT License. See `LICENSE`.
 **Instalación (uv):**
 
 ```bat
-cd C:\Users\Zhafx\Desktop\DataQualityToolkit
 uv venv
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev,app]"
 ```
 
-Con pip:
+El proyecto dispone de `uv.lock`, que fija las dependencias resueltas del entorno de desarrollo para que puedan reproducirse. Su contenido debe mantenerse sincronizado con las dependencias declaradas en `pyproject.toml`: cuando estas cambien, regéneralo con `uv lock` en lugar de editarlo a mano:
+
+```bat
+uv lock
+uv sync --locked
+```
+
+`uv lock` resuelve las dependencias desde `pyproject.toml` y puede requerir acceso a red. `uv sync --locked` instala desde el archivo bloqueado y falla si está desactualizado respecto a `pyproject.toml`. `uv sync --extra dev` es un flujo de desarrollo que también resuelve dependencias y puede requerir red si los paquetes no están disponibles localmente; no es una instalación locked.
+
+Con pip (alternativa):
+
+Windows:
 
 ```bat
 python -m venv .venv
 .venv\Scripts\activate
-pip install -e ".[dev]"
+python -m pip install -U pip
+pip install -e ".[dev,app]"
 ```
+
+macOS/Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+pip install -e ".[dev,app]"
+```
+
+`requirements.txt` se eliminó en P0.2 porque `pyproject.toml` es la fuente canónica; no se necesita un archivo de requisitos separado.
 
 **Ejecutar el dashboard:**
 
@@ -376,18 +696,50 @@ En el panel izquierdo, el expandible **Datos de prueba** incluye dos datasets si
 python main.py sample_data\dirty_dataset.csv --format both --out reports
 ```
 
-**Inicio con doble clic:** doble clic en `IniciarDQT.exe` desde la raiz del proyecto. Verifica el entorno, elige un puerto libre, inicia Streamlit en `127.0.0.1`, abre el navegador y deja la consola abierta; cierra la ventana para detenerlo. Es un iniciador, no un .exe independiente: mantener junto `app.py` y `.venv`. Opciones: `--check`, `--no-browser`, `--port`. Para reconstruirlo: `uv pip install --python .venv\Scripts\python.exe pyinstaller` y `build_exe.bat`.
+**Inicio con doble clic:** doble clic en `IniciarDQT.exe` desde la raiz del proyecto. Verifica el entorno, elige un puerto libre, inicia Streamlit en `127.0.0.1`, abre el navegador y deja la consola abierta; cierra la ventana para detenerlo. Es un iniciador, no un .exe independiente: mantener junto `app.py` y `.venv`. Opciones: `--check`, `--no-browser`, `--port`.
 
-**Versión portable:** `DQT_Portable.exe` es un único .exe con Python y Streamlit embebidos; no necesita `.venv` ni las carpetas fuente. Pesa unos 102 MB y guarda reportes/historial junto a él. El arranque medido fue de ~15.6 s en la prueba final, con variación de ~15-48 s según extracción temporal/antivirus; una build `--onedir` (carpeta de ~256 MB) arranca en ~1.3 s, pero no es un único .exe. Opciones: `--check`, `--no-browser`, `--port`. Para reconstruirlo: `uv pip install --python .venv\Scripts\python.exe pyinstaller` y `build_portable.bat`. Abre el navegador por defecto; no es una ventana nativa.
+Para reconstruirlo en Windows:
+
+```bat
+uv pip install --python .venv\Scripts\python.exe ".[build]"
+build_exe.bat
+```
+
+En macOS/Linux:
+
+```bash
+uv pip install --python .venv/bin/python ".[build]"
+```
+
+Los scripts `.bat` del repositorio son solo de Windows; en macOS/Linux usa PyInstaller con un comando o script específico de la plataforma.
+
+**Versión portable:** `DQT_Portable.exe` es un único .exe con Python y Streamlit embebidos; no necesita `.venv` ni las carpetas fuente. Pesa unos 102 MB y guarda reportes/historial junto a él. El arranque medido fue de ~15.6 s en la prueba final, con variación de ~15-48 s según extracción temporal/antivirus; una build `--onedir` (carpeta de ~256 MB) arranca en ~1.3 s, pero no es un único .exe. Opciones: `--check`, `--no-browser`, `--port`.
+
+Para reconstruirlo en Windows:
+
+```bat
+uv pip install --python .venv\Scripts\python.exe ".[build]"
+build_portable.bat
+```
+
+En macOS/Linux:
+
+```bash
+uv pip install --python .venv/bin/python ".[build]"
+```
+
+Los scripts `.bat` del repositorio son solo de Windows; en macOS/Linux usa PyInstaller con un comando o script específico de la plataforma. Abre el navegador por defecto; no es una ventana nativa.
 
 **Tests:**
 
 ```bat
-python -m pytest -q
+uv run pytest -q
 ```
 
-**Privacidad:** todo el procesamiento es local. No hay telemetría ni llamadas de red. El historial SQLite guarda solo metadatos (fecha, nombre, filas, columnas, puntuación y cantidad de incidencias), nunca datos ni muestras. Los reportes no muestran valores reales de celdas por defecto. Los archivos de entrada no se modifican.
+Si usas un entorno virtual activo del proyecto, el comando equivalente es `python -m pytest -q`.
+
+**Privacidad:** DQT procesa localmente; no hay telemetría ni llamadas de red. El historial SQLite guarda metadatos (fecha, nombre de archivo/hoja, filas, columnas, puntuación, incidencias, hash y hallazgos agregados), no valores de celdas ni muestras. Esos metadatos pueden incluir nombres identificables. En datasets con menos de 10 filas, los reportes HTML y Excel ocultan `min`/`max` para no revelar datos; con 10 o más se muestran. La retención local puede configurarse a 30, 90 días o sin límite; la limpieza es atómica, repetible y conserva registros con fecha inválida o sin zona horaria. Historial y barra lateral exigen confirmación explícita para borrar un registro; cancelar no elimina nada. Los archivos de entrada no se modifican.
 
 **Puntuación:** es heurística (`Q = 100 × (1 − 0.4N − 0.3D − 0.2T − 0.1C)`) y sirve para triage, no como certificación. Revisa las incidencias y el contexto de negocio.
 
-**Prohibido en este proyecto:** publicar en GitHub, hacer push/releases, contactar clientes o enviar datos a servicios externos. Esas acciones requieren autorización explícita del propietario.
+**Contribuciones:** las contribuciones se aceptan mediante Issues y Pull Requests, sujetos a revisión. Consulta [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) y [SECURITY.md](SECURITY.md).

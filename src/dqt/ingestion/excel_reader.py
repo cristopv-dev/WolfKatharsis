@@ -17,8 +17,9 @@ from ..errors import (
     ReadFileError,
     SheetNotFoundError,
 )
-from ..models import Dataset
+from ..models import Dataset, ExcelStructure
 from .names import normalize_columns
+from .structure import inspect_excel_structure
 
 
 def _read_raw(source: str | Path | bytes, *, max_file_bytes: int) -> bytes:
@@ -107,6 +108,20 @@ def read_excel(
             sheet = matches[0]
 
         try:
+            structure = inspect_excel_structure(raw, sheet.title)
+        except Exception:
+            structure = ExcelStructure(
+                sheet=sheet.title,
+                max_row=0,
+                max_column=0,
+                merged_range_count=0,
+                notes=(
+                    "No se pudo inspeccionar la estructura del libro; "
+                    "los datos se leyeron igualmente.",
+                ),
+            )
+
+        try:
             frame = pd.read_excel(
                 io.BytesIO(raw),
                 sheet_name=sheet.title,
@@ -130,4 +145,5 @@ def read_excel(
         sheet=sheet.title,
         encoding=None,
         delimiter=None,
+        excel_structure=structure,
     )

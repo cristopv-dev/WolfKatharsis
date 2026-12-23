@@ -11,14 +11,19 @@ import streamlit as st
 
 from ..models import ColumnDetail, ColumnProfile, QualityResult
 from ..profiling import is_constant, is_high_cardinality
-from ..reporting.report_builder import findings_to_dataframe
+from ..reporting.report_builder import (
+    findings_to_dataframe,
+    min_max_for_profile,
+)
 from .charts import (
     categorical_frequency_chart,
     numeric_histogram_chart,
     temporal_distribution_chart,
 )
 from .components import kpi_grid, page_header
+from .diagnostics import render_extended_diagnostics
 from .labels import category_label, severity_label
+from .theme import section_title
 
 TYPE_LABELS = {
     "numeric": "Numérica",
@@ -49,12 +54,22 @@ def type_group(inferred_type: str) -> str:
     return TYPE_GROUP_LABELS.get(inferred_type, "Categórica")
 
 
-def profile_table(details: tuple[ColumnDetail, ...] | list[ColumnDetail]) -> pd.DataFrame:
-    """Build the interactive profiling table from aggregate details."""
+def profile_table(
+    details: tuple[ColumnDetail, ...] | list[ColumnDetail],
+    result: QualityResult | None = None,
+) -> pd.DataFrame:
+    """Build the interactive profiling table from aggregate details.
 
+    When a result is supplied, min/max are masked for datasets with fewer
+    than 10 rows; mean/median remain available. The motor values are not
+    modified, only this display table.
+    """
+
+    protect_min_max = result is not None and result.rows < 10
     rows = []
     for detail in details:
         profile = detail.profile
+        min_value, max_value = min_max_for_profile(profile, protect_min_max)
         rows.append(
             {
                 "columna": profile.name,
@@ -65,8 +80,8 @@ def profile_table(details: tuple[ColumnDetail, ...] | list[ColumnDetail]) -> pd.
                 "porcentaje_faltantes": round(profile.missing_percent, 2),
                 "unicos": profile.unique_count,
                 "cardinalidad": round(profile.cardinality * 100, 1),
-                "minimo": profile.min_value,
-                "maximo": profile.max_value,
+                "minimo": min_value,
+                "maximo": max_value,
                 "media": profile.mean,
                 "mediana": profile.median,
                 "desviacion_estandar": profile.std,
@@ -156,8 +171,9 @@ def _detail_metrics(detail: ColumnDetail) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _numeric_view(detail: ColumnDetail) -> None:
+def _numeric_view(detail: ColumnDetail, protect_min_max: bool = False) -> None:
     profile = detail.profile
+    min_value, max_value = min_max_for_profile(profile, protect_min_max)
     st.markdown("#### Distribución numérica")
     chart = numeric_histogram_chart(detail)
     if chart is None:
@@ -173,8 +189,8 @@ def _numeric_view(detail: ColumnDetail) -> None:
 
     stats = pd.DataFrame(
         [
-            {"Métrica": "Mínimo", "Valor": profile.min_value or "—"},
-            {"Métrica": "Máximo", "Valor": profile.max_value or "—"},
+            {"Métrica": "Mínimo", "Valor": "—" if min_value is None else min_value},
+            {"Métrica": "Máximo", "Valor": "—" if max_value is None else max_value},
             {"Métrica": "Primer cuartil (Q1)", "Valor": "—" if profile.q1 is None else f"{profile.q1:,.10g}"},
             {"Métrica": "Tercer cuartil (Q3)", "Valor": "—" if profile.q3 is None else f"{profile.q3:,.10g}"},
             {"Métrica": "Conteo no vacío", "Valor": f"{profile.row_count - profile.missing_count:,}"},
@@ -280,6 +296,11 @@ def render_data_profiling(result: QualityResult | None) -> None:
         "Explora cada columna, sus distribuciones y su calidad sin reanalizar el archivo.",
         badge="Análisis en sesión" if result is not None else "Sin análisis",
         badge_tone="neutral",
+        context=(
+            f"{result.rows:,} filas × {result.columns:,} columnas"
+            if result is not None
+            else None
+        ),
     )
 
     if result is None:
@@ -310,22 +331,40 @@ def render_data_profiling(result: QualityResult | None) -> None:
     )
     empty = sum(1 for detail in details if detail.profile.inferred_type == "empty")
 
-    st.markdown("### Resumen general")
+    section_title(
+        "Resumen general",
+        "Conteo y distribución por tipo, faltantes y constantes.",
+    )
     kpi_grid(
         [
-            ("Columnas", f"{len(details):,}", f"{result.rows:,} registros", "neutral"),
-            ("Numéricas", f"{numeric:,}", "Distribución y cuartiles", "neutral"),
-            ("Categóricas", f"{categorical:,}", "Texto, booleano o vacías", "neutral"),
-            ("Fechas", f"{datetime_columns:,}", "Rango y períodos", "neutral"),
-            ("Con faltantes", f"{with_missing:,}", "Columnas con celdas vacías", "warn" if with_missing else "good"),
-            ("Constantes", f"{constant:,}", "Un único valor no vacío", "warn" if constant else "good"),
-            ("Alta cardinalidad", f"{high_cardinality:,}", "Muchos valores distintos", "warn" if high_cardinality else "good"),
-            ("Vacías", f"{empty:,}", "Sin valores no vacíos", "warn" if empty else "good"),
+            ("Columnas", f"{len(details):,}", f"{result.rows:,} registros", "neutral", "view_column"),
+            ("Numéricas", f"{numeric:,}", "Distribución y cuartiles", "neutral", "function"),
+            ("Categóricas", f"{categorical:,}", "Texto, booleano o vacías", "neutral", "label"),
+            ("Fechas", f"{datetime_columns:,}", "Rango y períodos", "neutral", "calendar_month"),
+            (
+                "Con faltantes",
+                f"{with_missing:,}",
+                "Columnas con celdas vacías",
+                "warn" if with_missing else "good",
+                "data_alert",
+            ),
+            (
+                "Constantes",
+                f"{constant:,}",
+                "Un único valor no vacío",
+                "warn" if constant else "good",
+                "tune",
+            ),
         ],
-        per_row=4,
+        per_row=6,
+    )
+    st.caption(
+        f"Alta cardinalidad: {high_cardinality:,} columnas · "
+        f"Vacías: {empty:,}."
     )
 
-    table = profile_table(details)
+    protect_min_max = result.rows < 10
+    table = profile_table(details, result)
     all_types = sorted(table["tipo_inferido"].dropna().unique().tolist())
     selected_types = st.multiselect(
         "Filtrar por tipo",
@@ -358,12 +397,34 @@ def render_data_profiling(result: QualityResult | None) -> None:
         solo_alta_cardinalidad=solo_alta,
     )
     filtered = sort_profiles(filtered, sort_column, ascendente == "Ascendente")
-    display = filtered.drop(columns=["tipo_inferido"])
+    display_columns = [
+        "columna",
+        "tipo",
+        "registros",
+        "faltantes",
+        "porcentaje_faltantes",
+        "unicos",
+        "minimo",
+        "maximo",
+        "media",
+        "mediana",
+        "desviacion_estandar",
+    ]
+    display = filtered.drop(columns=["tipo_inferido"]).reindex(columns=display_columns)
     st.dataframe(display, hide_index=True, width="stretch")
+    if protect_min_max:
+        st.caption(
+            "Mínimo y máximo ocultos porque el dataset tiene menos de 10 filas. "
+            "Media y mediana siguen visibles."
+        )
     st.caption(
         f"{len(filtered)} de {len(table)} columnas. Los filtros y el orden "
         "solo afectan a la vista; no modifican el resultado ni el archivo."
     )
+
+    st.divider()
+    render_extended_diagnostics(result)
+    st.divider()
 
     selected_name = st.selectbox(
         "Selecciona una columna para el detalle",
@@ -376,7 +437,7 @@ def render_data_profiling(result: QualityResult | None) -> None:
     kpi_grid(_detail_metrics(detail), per_row=4)
 
     if detail.kind == "numeric":
-        _numeric_view(detail)
+        _numeric_view(detail, protect_min_max)
     elif detail.kind == "categorical":
         _categorical_view(detail)
     elif detail.kind == "datetime":

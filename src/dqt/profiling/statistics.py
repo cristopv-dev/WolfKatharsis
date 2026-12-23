@@ -149,6 +149,8 @@ def profile_column(
     q1: float | None = None
     q3: float | None = None
     outlier_count: int = 0
+    mad: float | None = None
+    mad_outlier_count: int = 0
     min_length: int | None = None
     max_length: int | None = None
 
@@ -172,6 +174,13 @@ def profile_column(
                         | (finite > q3 + 1.5 * iqr)
                     ).sum()
                 )
+            if finite.size >= 2:
+                median_value = float(finite.median())
+                mad_value = float((finite - median_value).abs().median())
+                mad = round(mad_value, 10)
+                if mad_value > 0:
+                    modified_z = 0.6745 * (finite - median_value) / mad_value
+                    mad_outlier_count = int((modified_z.abs() > 3.5).sum())
     elif inferred == "datetime":
         cleaned = non_missing.map(
             lambda value: value.strip() if isinstance(value, str) else value
@@ -204,6 +213,8 @@ def profile_column(
         q1=q1,
         q3=q3,
         outlier_count=outlier_count,
+        mad=mad,
+        mad_outlier_count=mad_outlier_count,
         min_length=min_length,
         max_length=max_length,
     )

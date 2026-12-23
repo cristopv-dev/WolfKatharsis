@@ -12,7 +12,11 @@ from pathlib import Path
 
 from ..config import REPORTS_DIR
 from ..models import QualityResult, score_band
-from .report_builder import build_report
+from .report_builder import (
+    build_report,
+    min_max_protection_notice,
+    profiles_to_dataframe,
+)
 
 BAND_LABELS = {
     "excellent": "Excelente",
@@ -40,6 +44,19 @@ CATEGORY_LABELS = {
 
 def _e(value: object) -> str:
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def _clean(value: object) -> object:
+    """Convert pandas/NumPy NaN to None so reports do not render literal 'nan'."""
+
+    if value is None:
+        return None
+    try:
+        if value != value:  # NaN
+            return None
+    except Exception:
+        pass
+    return value
 
 
 def _score_color(score: float) -> str:
@@ -104,24 +121,35 @@ def build_html(result: QualityResult) -> str:
     duplicate_pct = components.duplicate_ratio * 100
 
     profile_rows = []
-    for profile in result.column_profiles:
+    for row in profiles_to_dataframe(result).to_dict("records"):
+        media = _clean(row["media"])
+        mediana = _clean(row["mediana"])
+        media_text = "—" if media is None else f"{media:.10g}"
+        mediana_text = "—" if mediana is None else f"{mediana:.10g}"
         profile_rows.append(
             "<tr>"
-            f"<td>{_e(profile.name)}</td>"
-            f"<td>{_e(profile.inferred_type)}</td>"
-            f"<td class=\"num\">{profile.row_count:,}</td>"
-            f"<td class=\"num\">{profile.missing_count:,}</td>"
-            f"<td class=\"num\">{profile.missing_percent:.2f}%</td>"
-            f"<td class=\"num\">{profile.unique_count:,}</td>"
-            f"<td class=\"num\">{profile.cardinality:.3f}</td>"
-            f"<td>{_e(profile.min_value)}</td>"
-            f"<td>{_e(profile.max_value)}</td>"
-            f"<td class=\"num\">{_e(profile.mean if profile.mean is None else f'{profile.mean:.10g}')}</td>"
-            f"<td class=\"num\">{_e(profile.median if profile.median is None else f'{profile.median:.10g}')}</td>"
-            f"<td class=\"num\">{_e(profile.min_length)}</td>"
-            f"<td class=\"num\">{_e(profile.max_length)}</td>"
+            f"<td>{_e(row['columna'])}</td>"
+            f"<td>{_e(row['tipo_inferido'])}</td>"
+            f"<td class=\"num\">{int(row['filas']):,}</td>"
+            f"<td class=\"num\">{int(row['vacios']):,}</td>"
+            f"<td class=\"num\">{float(row['porcentaje_vacios']):.2f}%</td>"
+            f"<td class=\"num\">{int(row['unicos']):,}</td>"
+            f"<td class=\"num\">{float(row['cardinalidad']):.3f}</td>"
+            f"<td>{_e(_clean(row['minimo']))}</td>"
+            f"<td>{_e(_clean(row['maximo']))}</td>"
+            f"<td class=\"num\">{_e(media_text)}</td>"
+            f"<td class=\"num\">{_e(mediana_text)}</td>"
+            f"<td class=\"num\">{_e(_clean(row['longitud_minima']))}</td>"
+            f"<td class=\"num\">{_e(_clean(row['longitud_maxima']))}</td>"
             "</tr>"
         )
+
+    protection_notice = min_max_protection_notice(result)
+    protection_html = (
+        f"<p class=\"small\">{_e(protection_notice)}</p>"
+        if protection_notice
+        else ""
+    )
 
     issue_cards = "".join(_issue_card(finding) for finding in result.findings)
     if not issue_cards:
@@ -276,6 +304,7 @@ def build_html(result: QualityResult) -> str:
       </tr></thead>
       <tbody>{''.join(profile_rows)}</tbody>
     </table>
+    {protection_html}
     <p class="small">Las estadísticas se muestran solo cuando son apropiadas para el tipo inferido.</p>
   </section>
 

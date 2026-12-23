@@ -1,0 +1,58 @@
+name: Reporte de bug
+description: Informar de un error o comportamiento incorrecto del Data Quality Toolkit
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Gracias por reportar un problema. Antes de abrir el reporte, busca en los
+        Issues existentes para evitar duplicados. **No adjuntes archivos con
+        información empresarial, personal o sensible**: usa datos de ejemplo
+        sintéticos (por ejemplo, los de `sample_data/` o los datos de prueba del
+        dashboard).
+  - type: textarea
+    id: descripcion
+    attributes:
+      label: Descripción del problema
+      description: Qué ocurre, qué esperabas que ocurriera y por qué crees que es un error.
+      placeholder: Al cargar un CSV con ..., la aplicación ...
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducir
+      description: Pasos concretos y replicables desde un estado inicial. Indica el modo de ejecución (dashboard, CLI o portable).
+      placeholder: |
+        1. Ejecutar `streamlit run app.py`
+        2. Subir un archivo ...
+        3. Pulsar "Ejecutar análisis"
+        4. Observar ...
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Comportamiento esperado
+      description: Qué debería ocurrir en lugar de lo observado.
+    validations:
+      required: true
+  - type: input
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Sistema operativo, versión de Python, versión de DQT (o commit) y modo de ejecución.
+      placeholder: Windows 10, Python 3.14, DQT 1.0.0, dashboard
+  - type: markdown
+    attributes:
+      value: >-
+        **Privacidad:** este proyecto procesa localmente y los reportes deben
+        preservar esa regla. No incluyas valores, nombres de archivo ni capturas
+        que puedan identificar a personas o empresas; usa datos sintéticos.
+  - type: checkboxes
+    id: privacidad
+    attributes:
+      label: Aviso de privacidad
+      options:
+        - label: Confirmo que este reporte no incluye ni adjunta información empresarial, personal o sensible.
+          required: true

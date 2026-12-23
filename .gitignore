@@ -24,3 +24,25 @@ dist/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Bases de datos locales
+*.db
+*.sqlite
+*.sqlite3
+
+# Artefactos generados concretos
+DQT_Portable.exe
+IniciarDQT.exe
+
+# Herramientas locales
+.idea/
+.vscode/
+.mypy_cache/
+.ruff_cache/

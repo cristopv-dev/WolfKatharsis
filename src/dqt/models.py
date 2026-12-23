@@ -41,6 +41,8 @@ class ColumnProfile:
     q1: float | None = None
     q3: float | None = None
     outlier_count: int = 0
+    mad: float | None = None
+    mad_outlier_count: int = 0
     min_length: int | None = None
     max_length: int | None = None
 
@@ -51,6 +53,96 @@ class Histogram:
 
     edges: tuple[float, ...]
     counts: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class MissingCombination:
+    """A combination of columns that is missing together, with a row count."""
+
+    columns: tuple[str, ...]
+    count: int
+
+
+@dataclass(frozen=True)
+class MissingPatternSummary:
+    """Aggregate missingness patterns without storing cell values."""
+
+    rows: int
+    complete_rows: int
+    rows_any_missing: int
+    rows_all_missing: int
+    columns_all_missing: int
+    top_combinations: tuple[MissingCombination, ...] = ()
+
+
+@dataclass(frozen=True)
+class UnicodeProfile:
+    """Per-column counts of text-formatting issues, without original values."""
+
+    name: str
+    leading_trailing_whitespace: int = 0
+    repeated_whitespace: int = 0
+    non_breaking_spaces: int = 0
+    invisible_or_format_chars: int = 0
+    control_characters: int = 0
+    needs_nfkc: int = 0
+    cells_with_issues: int = 0
+
+
+@dataclass(frozen=True)
+class CorrelationPair:
+    """A high absolute correlation between two numeric columns."""
+
+    column_a: str
+    column_b: str
+    coefficient: float
+    paired_values: int
+
+
+@dataclass(frozen=True)
+class FunctionalDependency:
+    """A candidate functional dependency determinant -> dependent."""
+
+    determinant: str
+    dependent: str
+    coverage: float
+    violations: int
+    determinant_values: int
+
+
+@dataclass(frozen=True)
+class DependencyDiagnostics:
+    """Exploratory correlations and functional dependencies."""
+
+    correlations: tuple[CorrelationPair, ...] = ()
+    functional_dependencies: tuple[FunctionalDependency, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExcelStructure:
+    """Structural metadata read from an XLSX workbook, without cell values."""
+
+    sheet: str
+    max_row: int
+    max_column: int
+    merged_range_count: int
+    merged_ranges: tuple[tuple[int, int, int, int], ...] = ()
+    possible_title_rows: int = 0
+    blank_headers: tuple[int, ...] = ()
+    duplicate_headers: tuple[str, ...] = ()
+    separator_rows: tuple[int, ...] = ()
+    possible_multiple_tables: bool = False
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DataDiagnostics:
+    """Extended, non-destructive diagnostics for one analysis."""
+
+    missing: MissingPatternSummary
+    unicode: tuple[UnicodeProfile, ...] = ()
+    dependencies: DependencyDiagnostics = DependencyDiagnostics()
+    excel: ExcelStructure | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +214,8 @@ class QualityResult:
     generated_at: datetime
     engine_version: str
     column_details: tuple[ColumnDetail, ...] = ()
+    content_hash: str | None = None
+    diagnostics: DataDiagnostics | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +228,7 @@ class Dataset:
     sheet: str | None
     encoding: str | None = None
     delimiter: str | None = None
+    excel_structure: ExcelStructure | None = None
 
 
 def score_band(score: float) -> str:

@@ -32,10 +32,10 @@
 
 ## Reports and history
 
-22. Reports do not show real cell values by design; investigation requires the source file.
+22. Reports do not show real cell values by design; investigation requires the source file. HTML, Excel and Data Profiling mask `min`/`max` when the dataset has fewer than 10 rows, explaining the protection; `mean`/`median` may still be visible. Reports can include row references and key columns that may enable indirect re-identification in small or singular datasets; hiding `min`/`max` does not make a report anonymous, and the 10-row threshold is exposure reduction, not an anonymization guarantee.
 23. HTML reports are standalone but static; filters run in the browser and do not contact a server.
 24. Excel exports prefix text starting with `= + - @ tab CR` with an apostrophe. This is defense-in-depth, not a guarantee against every Excel/integration risk.
-25. History stores metadata only (timestamp, file name, source type, sheet, dimensions, score, issue count). It cannot reconstruct values or support data-level queries.
+25. History stores metadata plus aggregate component values and finding fingerprints/factors; it does not store cell values or row indices and cannot reconstruct values or support data-level queries. A separate additive `app_settings` table stores the retention policy (30, 90 or none).
 26. History is local SQLite; if it is unavailable/unwritable, analysis continues with a warning.
 27. Report filenames include timestamps; repeated exports create new files rather than overwriting prior reports.
 
@@ -49,3 +49,31 @@
 33. `DQT_Portable.exe` is a onefile build of about 102 MB. Startup is slower because PyInstaller extracts the bundle to temp; measured about 15.6 s in the final run and 39-48 s in earlier runs. An `--onedir` folder build starts faster but is not a single exe.
 34. `DQT_Portable.exe` opens the default browser and is not a native desktop window. It must be placed in a writable folder because it writes `.data` and `reports/` next to the exe.
 35. Demo datasets are synthetic and generated in memory. The dirty demo intentionally contains defects to illustrate rules; it is not real business data, and the clean demo is only a reference.
+36. Configuración persists the retention policy locally (30, 90 or none) and most other preferences only in the Streamlit session. A persisted 0, negative or unrecognized retention value raises a controlled HistoryError instead of silently becoming another policy; a missing key defaults to 90. It does not change engine rules or apply reference thresholds.
+37. The UI states that Excel headers are row 1 (automatic); custom header-row offsets are not configurable.
+38. Stitch mockups contain illustrative sample values; the app always uses the current analysis/history and shows empty states when no data exists.
+39. MAD and its modified-z outlier count are exploratory; MAD = 0 suppresses the MAD outlier count, and the 3.5 threshold is a convention, not a universal rule.
+40. Correlations use pairwise complete numeric values and are capped at the top ten; correlation does not imply causation. Functional-dependency search is capped and heuristic; a candidate is not proof of a key or a business rule.
+41. Excel structure detection is heuristic: merged cells, possible title rows, blank/duplicate headers and separator rows are warnings. The reader still assumes header row 1; it does not auto-shift the header or handle multiple tables in one frame.
+42. Contracts are user-supplied and do not encode business semantics by themselves. `text` does not reject numeric-looking strings; warnings do not fail validation; only error-severity violations do. Contracts are not written to SQLite or history.
+43. Extended diagnostics are computed for the current analysis only and are not stored in history; historical comparisons still use the existing metadata/aggregated findings schema.
+44. Unicode diagnostics count and report potential issues; they do not normalize or alter values. NFKC can change visually similar characters and should be reviewed before use.
+45. Extended diagnostics add processing time and memory use proportional to the frame; dependency and Excel-structure searches are capped to keep the analysis responsive. Very large files may still need more RAM.
+46. Fase 7.2 covers only five deterministic operation families: trim, whitespace normalization, Unicode normalization, column-name normalization and explicit type conversion. There is no fuzzy matching, deduplication, imputation, outlier removal, entity resolution or predictive model, and no automatic cleanup based on heuristics.
+47. Preview examples intentionally show cell values for inspection; audit records never do. The preview works on an internal copy and does not write files or audit entries.
+48. Type conversion is all-or-nothing: any non-missing failure aborts the plan. Datetime-to-numeric is rejected for timezone-aware datetimes instead of dropping the timezone; naive datetime-to-numeric requires an explicit numeric unit. Without an explicit datetime format, ambiguous day/month-first values are rejected; unambiguous values use mixed parsing. Boolean conversion uses explicit true/false maps or the defaults.
+49. `normalize_columns` resolves collisions with deterministic numeric suffixes. Renames can break downstream references or joins; the preview shows old/new names and collisions before apply.
+50. The audit store is metadata-only and optional; the UI uses an in-memory store for the session. A separate SQLite database can be supplied with a `dqt_audit_events` table, but the history schema is not modified. Audit records do not contain the full dataset or a restore snapshot.
+51. Exporting or overwriting the transformed dataset is out of scope for Fase 7.2. The applied frame remains in session memory only; no download/export or input-file write is provided.
+52. Plans are explicit JSON/operations, not recommendations. The UI does not auto-apply a plan and does not persist plans or audit records across server restarts unless an external audit store is configured.
+53. Text operations reject categorical columns with a typed error rather than silently converting them. Convert the column to text or use a specific operation; categorical columns not selected remain supported.
+54. Datetime-to-numeric is rejected for timezone-aware datetimes; the timezone is not dropped silently. Naive datetime-to-numeric requires an explicit unit.
+55. Custom objects without reliable equality/deep-copy semantics are rejected before preview/apply. Objects with stable equality/hash are supported; unsupported cases fail typed instead of producing false validation errors.
+56. Fingerprints require deterministic hashing or stable equality/hash for object cells. If no deterministic fingerprint can be computed, preview/apply reject the binding; `repr` with memory identifiers is not used as identity.
+73. Retention cleanup runs when History, Dashboard recent analyses or Configuration are opened; it is not a server-side scheduler. With "no limit", records are never removed by age.
+74. The retention cutoff is inclusive: a record exactly at the cutoff is considered expired. Naive or malformed timestamps are retained and reported as skipped, never guessed. Persisted values 0 or negative and unrecognized labels raise HistoryError rather than silently changing the policy; a missing key defaults to 90.
+75. Retention cleanup is transactional and idempotent; a failure rolls back and leaves existing records intact. The UI reports only counts/policy, not data values.
+76. HTML, Excel and Data Profiling mask `min`/`max` for datasets below 10 rows using the same shared helper; `mean`/`median` remain visible. The threshold applies to the dataset, not each column.
+77. Deleting history requires an explicit checkbox bound to the currently selected ID, with a disabled button until that confirmation is present, in both the sidebar and the Historial page. Changing the selection clears the confirmation; deleting resets it. Only the selected analysis and its aggregated findings are removed; original files are untouched.
+78. Metadata minimization is documentation and schema-additive, not a promise that every metadata field is non-identifying. File names, sheet names, column names and combined aggregates can still be sensitive.
+79. P0.1.1 does not add foreign keys, cascades, migrations or automatic repair of inherited orphan findings. Cleanup deletes findings before analyses in one transaction and does not create new orphans, but does not repair pre-existing ones; that improvement is deferred.

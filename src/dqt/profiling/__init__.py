@@ -8,6 +8,7 @@ from .details import (
     is_constant,
     is_high_cardinality,
 )
+from .diagnostics import build_data_diagnostics, dependency_diagnostics, unicode_profiles
 
 __all__ = [
     "infer_type",
@@ -17,4 +18,7 @@ __all__ = [
     "build_column_details",
     "is_constant",
     "is_high_cardinality",
+    "build_data_diagnostics",
+    "dependency_diagnostics",
+    "unicode_profiles",
 ]

@@ -9,6 +9,10 @@ import pandas as pd
 from ..models import ColumnProfile, Finding, QualityResult
 
 
+REPORT_MIN_ROWS_FOR_MIN_MAX = 10
+REPORT_MASKED_AGGREGATE = "Oculto (dataset pequeño)"
+
+
 @dataclass(frozen=True)
 class ReportData:
     result: QualityResult
@@ -38,11 +42,41 @@ def build_report(result: QualityResult) -> ReportData:
     )
 
 
+def min_max_protection_notice(result: QualityResult) -> str | None:
+    """Explain min/max masking for small datasets, or return None."""
+
+    if result.rows >= REPORT_MIN_ROWS_FOR_MIN_MAX:
+        return None
+    return (
+        "Los valores mínimo y máximo se ocultan en datasets con menos de "
+        f"{REPORT_MIN_ROWS_FOR_MIN_MAX} filas para evitar revelar datos "
+        "identificables."
+    )
+
+
+def min_max_for_profile(
+    profile: ColumnProfile,
+    protect_min_max: bool,
+) -> tuple[object, object]:
+    """Return min/max values or the shared masking placeholder."""
+
+    if not protect_min_max:
+        return profile.min_value, profile.max_value
+    if profile.min_value is None and profile.max_value is None:
+        return None, None
+    return (
+        REPORT_MASKED_AGGREGATE if profile.min_value is not None else None,
+        REPORT_MASKED_AGGREGATE if profile.max_value is not None else None,
+    )
+
+
 def profiles_to_dataframe(result: QualityResult) -> pd.DataFrame:
     """Return profiles as export-friendly rows."""
 
+    protect_min_max = result.rows < REPORT_MIN_ROWS_FOR_MIN_MAX
     rows = []
     for profile in result.column_profiles:
+        min_value, max_value = min_max_for_profile(profile, protect_min_max)
         rows.append(
             {
                 "columna": profile.name,
@@ -52,8 +86,8 @@ def profiles_to_dataframe(result: QualityResult) -> pd.DataFrame:
                 "porcentaje_vacios": round(profile.missing_percent, 4),
                 "unicos": profile.unique_count,
                 "cardinalidad": profile.cardinality,
-                "minimo": profile.min_value,
-                "maximo": profile.max_value,
+                "minimo": min_value,
+                "maximo": max_value,
                 "media": profile.mean,
                 "mediana": profile.median,
                 "longitud_minima": profile.min_length,

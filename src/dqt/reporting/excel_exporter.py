@@ -13,6 +13,7 @@ from ..models import QualityResult, score_band
 from .report_builder import (
     components_to_dataframe,
     findings_to_dataframe,
+    min_max_protection_notice,
     profiles_to_dataframe,
 )
 
@@ -62,22 +63,29 @@ def _summary_frame(result: QualityResult) -> pd.DataFrame:
         ("Generado", result.generated_at.isoformat(), "Timestamp de generación"),
         ("Filas", result.rows, "Registros analizados"),
         ("Columnas", result.columns, "Columnas analizadas"),
-        ("Puntuación", f"{components.score:.4f}", "0-100, heurística de triage"),
-        ("Banda", _band_label(components.score), "Etiqueta comunicativa"),
-        ("N - faltantes", f"{components.missing_ratio:.8f}", "Proporción sobre celdas"),
-        ("D - duplicados", f"{components.duplicate_ratio:.8f}", "Proporción sobre filas"),
-        ("T - tipos inválidos", f"{components.invalid_type_ratio:.8f}", "Proporción sobre celdas"),
-        ("C - formato", f"{components.consistency_ratio:.8f}", "Proporción sobre celdas"),
-        ("Penalización N", f"{components.missing_penalty:.8f}", "0.40 × N"),
-        ("Penalización D", f"{components.duplicate_penalty:.8f}", "0.30 × D"),
-        ("Penalización T", f"{components.invalid_type_penalty:.8f}", "0.20 × T"),
-        ("Penalización C", f"{components.consistency_penalty:.8f}", "0.10 × C"),
-        ("Incidencias totales", len(result.findings), "Resultados de todas las reglas"),
-        ("Severidad alta", severity_counts["high"], "Cantidad de hallazgos"),
-        ("Severidad media", severity_counts["medium"], "Cantidad de hallazgos"),
-        ("Severidad baja", severity_counts["low"], "Cantidad de hallazgos"),
-        ("Severidad información", severity_counts["info"], "Cantidad de hallazgos"),
     ]
+    protection_notice = min_max_protection_notice(result)
+    if protection_notice:
+        rows.append(("Protección de min/max", "Oculto", protection_notice))
+    rows.extend(
+        [
+            ("Puntuación", f"{components.score:.4f}", "0-100, heurística de triage"),
+            ("Banda", _band_label(components.score), "Etiqueta comunicativa"),
+            ("N - faltantes", f"{components.missing_ratio:.8f}", "Proporción sobre celdas"),
+            ("D - duplicados", f"{components.duplicate_ratio:.8f}", "Proporción sobre filas"),
+            ("T - tipos inválidos", f"{components.invalid_type_ratio:.8f}", "Proporción sobre celdas"),
+            ("C - formato", f"{components.consistency_ratio:.8f}", "Proporción sobre celdas"),
+            ("Penalización N", f"{components.missing_penalty:.8f}", "0.40 × N"),
+            ("Penalización D", f"{components.duplicate_penalty:.8f}", "0.30 × D"),
+            ("Penalización T", f"{components.invalid_type_penalty:.8f}", "0.20 × T"),
+            ("Penalización C", f"{components.consistency_penalty:.8f}", "0.10 × C"),
+            ("Incidencias totales", len(result.findings), "Resultados de todas las reglas"),
+            ("Severidad alta", severity_counts["high"], "Cantidad de hallazgos"),
+            ("Severidad media", severity_counts["medium"], "Cantidad de hallazgos"),
+            ("Severidad baja", severity_counts["low"], "Cantidad de hallazgos"),
+            ("Severidad información", severity_counts["info"], "Cantidad de hallazgos"),
+        ]
+    )
     for category, count in sorted(category_counts.items()):
         rows.append((f"Categoría: {category}", count, "Cantidad de hallazgos"))
 

@@ -8,13 +8,12 @@ Audit the environment and target directory before implementation, per the projec
 
 ## 2. Target directory
 
-- Expected path: `C:\Users\Zhafx\DataQualityToolkit`
+- Expected path: `<home>/DataQualityToolkit`
 - Initial state: **did not exist**.
 - Action: created the directory and a local virtual environment `.venv`.
 - Conflicts with previous projects: none.
-- Relocation: on 2026-12-21 the project and its `.venv` were moved to `C:\Users\Zhafx\Desktop\DataQualityToolkit`; this section records the original Stage 0 path.
-- `C:\Users\Zhafx\Desktop\ProyectoBI` was inspected read-only and is empty; it was not modified.
-- `HermesRevenueScout` and other previous projects were not modified.
+- Relocation: on 2026-12-21 the project and its `.venv` were moved to `<home>/Desktop/DataQualityToolkit`; this section records the original Stage 0 path.
+- Previous project directories were inspected read-only and were not modified.
 
 ## 3. Environment results
 
@@ -23,8 +22,8 @@ Audit the environment and target directory before implementation, per the projec
 | OS | Windows 10 Pro 22H2 (19045) |
 | Project Python | 3.14.3 (CPython, AMD64) in `.venv` |
 | System `python3` | Broken Microsoft Store alias (`python3` not found) |
-| System `python` | 3.14.9 in the Hermes environment, no pip module |
-| pip | Not available in the active Hermes environment; `uv` used instead |
+| System `python` | 3.14.9, no pip module |
+| pip | Not available in the active environment; `uv` used instead |
 | uv | 0.10.8 |
 | Git | 2.56.1.windows.1 |
 | pandas | 3.1.2 |
@@ -32,7 +31,6 @@ Audit the environment and target directory before implementation, per the projec
 | Streamlit | 1.68.0 |
 | pytest | 9.2.0 |
 | SQLite | 3.50.4 (Python sqlite3 module) |
-| Free disk (C:) | ~512 GB |
 | RAM | Not measured with `free` (not installed); not required for Stage 0 |
 
 ## 4. Dependency installation

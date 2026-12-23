@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,20 +8,43 @@ version = "1.0.0"
 description = "Local data quality profiling, rules and reporting for CSV and Excel files."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Data Quality Toolkit contributors" }]
+keywords = [
+    "data-quality",
+    "pandas",
+    "streamlit",
+    "csv",
+    "excel",
+    "local",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Utilities",
+]
 dependencies = [
     "pandas>=2.2,<4",
     "openpyxl>=3.1,<4",
-    "streamlit>=1.40,<2",
-    "altair>=5.0,<7",
 ]
 
 [project.optional-dependencies]
+app = ["streamlit>=1.40,<2", "altair>=5.0,<7"]
 dev = ["pytest>=8,<10"]
+build = ["pyinstaller>=6,<7"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.scripts]
+dqt = "dqt.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from ..config import ENGINE_VERSION, AnalysisConfig
 from ..errors import DataQualityError, EmptyDatasetError
 from ..ingestion import read_table
 from ..models import Dataset, QualityResult
-from ..profiling import profile_dataframe
+from ..profiling import build_data_diagnostics, profile_dataframe
 from ..profiling.details import build_column_details
 from ..quality import compute_quality_components
 from ..rules.engine import run_rules
@@ -18,6 +19,8 @@ from ..rules.engine import run_rules
 def analyze_dataset(
     dataset: Dataset,
     config: AnalysisConfig | None = None,
+    *,
+    content_hash: str | None = None,
 ) -> QualityResult:
     """Analyze an in-memory dataset without modifying it."""
 
@@ -36,6 +39,7 @@ def analyze_dataset(
     outcome = run_rules(frame)
     components = compute_quality_components(frame, outcome)
     details = build_column_details(frame, profiles, outcome.findings)
+    diagnostics = build_data_diagnostics(frame, profiles, dataset.excel_structure)
 
     return QualityResult(
         file_name=dataset.file_name,
@@ -49,18 +53,31 @@ def analyze_dataset(
         generated_at=datetime.now().astimezone(),
         engine_version=ENGINE_VERSION,
         column_details=details,
+        content_hash=content_hash,
+        diagnostics=diagnostics,
     )
 
 
-def analyze_source(
+def _content_hash(source: str | Path | bytes) -> str:
+    digest = hashlib.sha256()
+    if isinstance(source, (str, Path)):
+        with Path(source).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    else:
+        digest.update(source)
+    return digest.hexdigest()
+
+
+def analyze_source_with_dataset(
     source: str | Path | bytes,
     *,
     file_name: str | None = None,
     source_type: str | None = None,
     sheet_name: str | None = None,
     config: AnalysisConfig | None = None,
-) -> QualityResult:
-    """Read a source path/bytes and analyze it in one step."""
+) -> tuple[QualityResult, Dataset]:
+    """Read a source and analyze it, also returning the in-memory dataset."""
 
     config = config or AnalysisConfig()
     if isinstance(source, (str, Path)):
@@ -93,4 +110,29 @@ def analyze_source(
         sheet_name=sheet_name,
         max_file_bytes=config.max_file_bytes,
     )
-    return analyze_dataset(dataset, config=config)
+    result = analyze_dataset(
+        dataset,
+        config=config,
+        content_hash=_content_hash(source),
+    )
+    return result, dataset
+
+
+def analyze_source(
+    source: str | Path | bytes,
+    *,
+    file_name: str | None = None,
+    source_type: str | None = None,
+    sheet_name: str | None = None,
+    config: AnalysisConfig | None = None,
+) -> QualityResult:
+    """Read a source path/bytes and analyze it in one step."""
+
+    result, _ = analyze_source_with_dataset(
+        source,
+        file_name=file_name,
+        source_type=source_type,
+        sheet_name=sheet_name,
+        config=config,
+    )
+    return result

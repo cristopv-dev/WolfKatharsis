@@ -1,0 +1,48 @@
+name: Solicitud de funcionalidad
+description: Proponer una nueva característica en Data Quality Toolkit
+title: '[FEATURE] '
+labels: ['enhancement']
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Gracias por tu interés en mejorar el proyecto. Por favor, describe con
+        detalle la funcionalidad que te gustaría ver.
+        **Nota:** Este repositorio procesa datos localmente. Evita solicitudes
+        que impliquen envío de datos a servicios externos.
+  - type: textarea
+    id: descripcion
+    attributes:
+      label: Descripción de la funcionalidad
+      description: Qué haría esta característica
+    validations:
+      required: true
+  - type: textarea
+    id: motivacion
+    attributes:
+      label: Motivación
+      description: ¿Por qué es útil esta funcionalidad para usuarios comunes?
+    validations:
+      required: false
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas consideradas
+      description: ¿Hay otras formas de resolver este caso con las herramientas actuales?
+    validations:
+      required: false
+  - type: textarea
+    id: implementacion
+    attributes:
+      label: Implementación propuesta (opcional)
+      description: Cómo crees que podría implementarse (detalles técnicos)
+    validations:
+      required: false
+  - type: markdown
+    attributes:
+      value: >-
+        **Privacidad:** este proyecto procesa localmente. Cualquier
+        funcionalidad nueva debe mantener esa regla. No incluyas valores,
+        nombres de archivo ni capturas que puedan identificar a personas
+        o empresas.
