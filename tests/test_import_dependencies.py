@@ -95,10 +95,16 @@ def test_pyproject_separates_engine_and_app_dependencies() -> None:
     )
 
     extras = project["optional-dependencies"]
-    assert "streamlit>=1.40,<2" in extras["app"]
-    assert "altair>=5.0,<7" in extras["app"]
     assert "pytest>=8,<10" in extras["dev"]
     assert "pyinstaller>=6,<7" in extras["build"]
+    # Streamlit/Altair were retired with the legacy UI (P0.4.2); no extra may
+    # reintroduce them while the engine must stay free of optional UI deps.
+    assert "app" not in extras
+    for extra_deps in extras.values():
+        assert not any(
+            "streamlit" in dependency.lower() or "altair" in dependency.lower()
+            for dependency in extra_deps
+        )
 
     # Entry point for CLI (added in P0.3.16, updated in P0.3.18.3)
     scripts = project.get("scripts", {})
@@ -111,12 +117,12 @@ def test_pyproject_separates_engine_and_app_dependencies() -> None:
     assert "exclude" not in find_config
 
 
-def test_package_discovery_includes_dqt_ui() -> None:
+def test_package_discovery_excludes_retired_ui_layer() -> None:
     from setuptools import find_packages
 
     packages = find_packages(where=str(ROOT / "src"))
     assert "dqt" in packages
-    assert "dqt.ui" in packages
+    assert "dqt.ui" not in packages  # retired with the Streamlit app (P0.4.2)
 
 
 def test_import_dqt_does_not_require_streamlit_or_altair() -> None:
@@ -145,16 +151,6 @@ print("OK")
     assert result.returncode == 0, result.stderr
 
 
-def test_dqt_ui_requires_optional_dependencies() -> None:
-    code = BLOCKER + """
-import dqt.ui
-print("UNEXPECTED")
-"""
-    result = _run_blocked(code)
-    assert result.returncode != 0
-    assert "streamlit" in result.stderr.lower() or "altair" in result.stderr.lower()
-
-
 def test_core_modules_do_not_import_streamlit_or_altair_statically() -> None:
     core_files = [
         path
@@ -167,15 +163,3 @@ def test_core_modules_do_not_import_streamlit_or_altair_statically() -> None:
         imports = _top_level_imports(path)
         assert "streamlit" not in imports, path
         assert "altair" not in imports, path
-
-
-def test_ui_layers_reference_optional_dependencies() -> None:
-    ui_files = list((SRC / "ui").rglob("*.py"))
-    assert ui_files
-    ui_text = "\n".join(path.read_text(encoding="utf-8") for path in ui_files)
-    assert "streamlit" in ui_text
-    assert "altair" in ui_text
-
-    app_text = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert "streamlit" in app_text
-    assert "altair" in app_text

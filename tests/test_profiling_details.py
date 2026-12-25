@@ -8,7 +8,6 @@ import pandas as pd
 
 from dqt.application.analyze import analyze_source
 from dqt.profiling import build_column_details, is_constant, is_high_cardinality
-from dqt.ui.profiling import filter_profiles, profile_table, sort_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,18 +91,6 @@ def test_high_cardinality_and_table_filters() -> None:
     assert detail.other_count == 40
     assert sum(count for _, count in detail.values) + detail.other_count == 60
 
-    table = profile_table(result.column_details)
-    filtered = filter_profiles(
-        table,
-        tipos=["text"],
-        solo_alta_cardinalidad=True,
-    )
-    assert "id" in set(filtered["columna"])
-    assert "value" not in set(filtered["columna"])
-
-    sorted_table = sort_profiles(table, "unicos", ascendente=False)
-    assert sorted_table.iloc[0]["columna"] == "id"
-
 
 def test_build_column_details_accepts_result_inputs() -> None:
     frame = pd.DataFrame({"value": [1, 2, 3, 4, 5]})
@@ -130,46 +117,3 @@ def test_ambiguous_dates_are_reported_for_the_column() -> None:
     assert promo.kind == "datetime"
     assert promo.ambiguous_count == 5
     assert "AMBIGUOUS_DATE_FORMAT" in promo.finding_codes
-
-
-def test_app_data_profiling_uses_session_result(tmp_path, monkeypatch) -> None:
-    from streamlit.testing.v1 import AppTest
-
-    from tests.test_app import _app, _go_to, _text
-
-    at = _app(tmp_path, monkeypatch)
-    _go_to(at, "Analizar datos")
-    dirty = ROOT / "sample_data" / "dirty_dataset.csv"
-    at.file_uploader[0].set_value(
-        [("dirty_dataset.csv", dirty.read_bytes(), "text/csv")]
-    )
-    at.run()
-    next(
-        button for button in at.button if button.label == "Ejecutar análisis"
-    ).click().run()
-    assert not at.exception
-
-    _go_to(at, "Data Profiling")
-    text = _text(at)
-    assert "Resumen general" in text
-    assert "en preparación" not in text.lower()
-
-    selectbox = next(
-        item for item in at.selectbox if item.label == "Selecciona una columna para el detalle"
-    )
-    selectbox.set_value("promo_date")
-    at.run()
-    text = _text(at)
-    assert "Distribución temporal" in text
-    assert "valores ambiguos" in text.lower()
-
-
-def test_app_data_profiling_without_result(tmp_path, monkeypatch) -> None:
-    from tests.test_app import _app, _go_to, _text
-
-    at = _app(tmp_path, monkeypatch)
-    _go_to(at, "Data Profiling")
-
-    text = _text(at)
-    assert "Todavía no hay un análisis disponible" in text
-    assert not at.exception

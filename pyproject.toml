@@ -14,7 +14,7 @@ authors = [{ name = "Data Quality Toolkit contributors" }]
 keywords = [
     "data-quality",
     "pandas",
-    "streamlit",
+    "fastapi",
     "csv",
     "excel",
     "local",
@@ -36,7 +36,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-app = ["streamlit>=1.40,<2", "altair>=5.0,<7"]
 dev = ["pytest>=8,<10"]
 build = ["pyinstaller>=6,<7"]
 
