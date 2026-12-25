@@ -2,7 +2,7 @@
 
 > **Documento técnico de diseño (Solo lectura / Arquitectura)**  
 > **Proyecto**: Data Quality Toolkit (DQT)  
-> **Ruta exclusiva**: `C:\Users\Zhafx\Desktop\DataQualityToolkit`  
+> **Ruta del repositorio**: local (repo git del proyecto)  
 > **Estado**: Borrador aprobado para diseño (Pendiente de implementación futura).
 
 ---

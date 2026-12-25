@@ -1,4 +1,4 @@
-"""History comparisons and evolution, independent of Streamlit."""
+"""History comparisons and evolution, independent of the web frontend."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Aggregation-ready column details for the Data Profiling experience.
 
-The engine keeps the analysis independent of Streamlit. This module derives
+The engine keeps the analysis independent of the web frontend. This module derives
 only aggregates from the analyzed frame: histograms, top value frequencies,
 date periods and quality-finding counts. No original cell values or row samples
 are stored.

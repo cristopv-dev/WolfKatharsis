@@ -2,7 +2,7 @@
 
 ## 1. Purpose and scope
 
-DQT is a local, modular engine for profiling CSV/XLSX data and running explainable quality checks. It provides two interfaces (Streamlit and CLI) over the same engine. The engine has no dependency on Streamlit and no network/telemetry behavior.
+DQT is a local, modular engine for profiling CSV/XLSX data and running explainable quality checks. It provides two interfaces (FastAPI web frontend and CLI) over the same engine. The engine has no dependency on the web frontend and no network/telemetry behavior.
 
 In scope:
 
@@ -17,7 +17,7 @@ Out of scope: automatic correction/imputation, cloud services, paid APIs, arbitr
 
 ## 2. Design principles
 
-1. **Engine independent of interface.** `dqt.application.analyze` works without Streamlit.
+1. **Engine independent of interface.** `dqt.application.analyze` works without the web frontend.
 2. **Explicit and explainable.** Every finding has a code, rule, category, column, severity, affected count, description, explanation and recommendation.
 3. **No silent data changes.** Inputs are read-only; DQT reports and recommends.
 4. **No double counting.** Rule results carry masks; the score unions masks per category.
@@ -27,7 +27,7 @@ Out of scope: automatic correction/imputation, cloud services, paid APIs, arbitr
 ## 3. Repository layout
 
 ```
-app.py                         Streamlit entry point
+api_server.py + launch_dqt.py   FastAPI entry point (backend)
 main.py                        CLI entry point
 src/dqt/config.py              constants, limits, weights, AnalysisConfig
 src/dqt/demo_data.py            synthetic clean/dirty datasets, CSV/XLSX bytes
@@ -118,7 +118,7 @@ source (path/bytes)
 
 `profiling/details.py` derives aggregation-ready `ColumnDetail` objects: numeric histograms, top categorical frequencies plus an "Otros" bucket, monthly date periods, invalid/ambiguous date counts, and per-column finding counts. These are aggregates only; the result never stores original cell values or row samples.
 
-- `incidents/logic.py` adds stable incident IDs derived from engine findings, filter/sort helpers, pending/reviewed state helpers and aggregate statistics. State is held in Streamlit Session State for the current analysis and resets when a new result timestamp is loaded; it is not a database schema change. The UI only reads engine findings and, when present, the engine's row indices; it never reconstructs row values or modifies source data.
+- `incidents/logic.py` adds stable incident IDs derived from engine findings, filter/sort helpers, pending/reviewed state helpers and aggregate statistics. State is held in the FastAPI session store and browser localStorage for the current analysis and resets when a new result timestamp is loaded; it is not a database schema change. The UI only reads engine findings and, when present, the engine's row indices; it never reconstructs row values or modifies source data.
 - `history/comparison.py` decides whether two analyses may be compared, computes dimension deltas and classifies findings as new, resolved or persistent using fingerprints independent of row positions. `storage/history.py` persists aggregated findings and component values; original data, cell values and row indices are never stored.
 
 Cardinality is explicitly `unique_count / row_count`, so missing values reduce it; `unique_count` remains the absolute distinct count.
@@ -135,7 +135,7 @@ Cardinality is explicitly `unique_count / row_count`, so missing values reduce i
 
 `contracts/` implements declarative JSON rules: `not_null`, `unique`, `min`, `max`, `allowed_values`, `regex` and `type` (`numeric`, `datetime`, `boolean`, `text`). `validate_contract` returns violations with counts, rule metadata and recommendations. It never mutates the DataFrame and does not contribute to `QualityComponents` or the score; the Contracts page validates the current in-memory frame only.
 
-The `Data Profiling` page renders the extended aggregates below the column table. The new **Contratos** section validates a user-supplied JSON contract. Both paths are covered by unit and `AppTest` tests.
+The `Data Profiling` page renders the extended aggregates below the column table. The new **Contratos** section validates a user-supplied JSON contract. Both paths are covered by unit and integration tests.
 
 ### 6.2 Transformation plans, preview and copy-only execution (Fase 7.2)
 
@@ -221,7 +221,6 @@ Detailed privacy, metadata classification, retention/report/delete rules and lim
 ## 11. Security and privacy controls
 
 - No network calls, telemetry, credentials or paid services in the application.
-- Streamlit usage stats disabled via `.streamlit/config.toml`.
 - Inputs read-only; exports written separately with timestamped names.
 - Reports escape HTML and omit cell values by design; `min`/`max` are masked for datasets below 10 rows.
 - Excel formula-like text is prefixed.
@@ -237,7 +236,7 @@ These are safeguards, not a substitute for organizational policy or code review.
 - Score tests for formula/denominators and non-double-counting (missing whitespace vs format).
 - History tests for metadata-only schema, content hashes, aggregated findings, legacy-schema migration, comparison scope/rejection, new/resolved/persistent sets, dimension deltas, evolution grouping, record deletion, retention 30/90/unlimited, boundary/invalid timestamps, atomic cleanup failure, idempotent runs and persisted settings.
 - Sample tests for the bundled synthetic datasets.
-- Streamlit `AppTest` smoke test for the dashboard flow (upload, run, metrics, tables), including incident filtering/state persistence, Data Profiling navigation, history list/comparison/evolution, sidebar/page delete confirmation, retention cleanup and configuration retention persistence.
+- pytest suite for the dashboard flow (upload, run, metrics, tables), including incident filtering/state persistence, Data Profiling navigation, history list/comparison/evolution, and configuration retention persistence.
 - Synthetic demo-data tests for clean/dirty datasets, issue categories, Excel roundtrip and the dashboard demo buttons.
 
 Run: `python -m pytest -q`.
@@ -261,38 +260,26 @@ Run: `python -m pytest -q`.
 
 ## 15. Single executable (`DQT.exe`)
 
-`DQT.exe` is the official distribution executable — a PyInstaller onefile build containing the Python runtime, Streamlit, the engine and `app.py`. It replaces the two previous launchers: the lightweight `IniciarDQT.exe` (a starter requiring the project folder and `.venv`) and the earlier portable build (`DQT_Portable.exe`), which are no longer distributed.
+`DQT.exe` — a PyInstaller onefile build containing the Python runtime, FastAPI, the engine and the React frontend — **is not yet published or verified (P0.4.6 open)**. The current, verified delivery is the web launcher: `launch_dqt.py` / `Iniciar_DQT.bat` (backend + Vite dev server) and the CLI.
 
-It does not need `.venv`, the source folders or a Python installation. Double-click it from anywhere: it starts Streamlit bound to `127.0.0.1` on a free localhost port, waits for `/_stcore/health` (up to 60 s) and only then opens the default browser. Closing the console (or Ctrl+C) stops the server and no background processes remain. Startup was measured at ~16 s (onefile extraction varies ~15-48 s depending on disk/antivirus).
+When `DQT.exe` is built, it will:
 
-Storage separation (handled by `src/dqt/config.py`):
+- Start FastAPI bound to `127.0.0.1` on a free localhost port; `launch_dqt.py`-style health-checks `api_server.py` and then opens the browser.
+- Storage separation is handled by `src/dqt/config.py` (same as now): default per-user storage in `%LOCALAPPDATA%\DQT`; `--portable` stores next to the executable; `DQT_DATA_DIR` / `DQT_REPORTS_DIR` take precedence.
 
-- **Default (per-user):** data and reports go to `%LOCALAPPDATA%\DQT`.
-- **Portable (`--portable`):** data goes to a `.data/` folder next to the executable — the real executable directory, never PyInstaller's temporary `_MEIPASS` extraction directory.
-- `DQT_DATA_DIR` / `DQT_REPORTS_DIR` environment variables take precedence when set explicitly; `--portable` overrides them to the executable folder.
-
-Entry point and build:
-
-- `dqt_entry.py` is the single PyInstaller entry point. Modes: `DQT.exe` (UI, per-user), `--portable` (UI, storage next to exe), `--cli [args]` (delegates to the DQT CLI), `--check` (frozen environment and storage diagnostic), `--no-browser`, `--port N`.
-- `build_dqt.bat` builds the onefile executable (`--collect-all dqt/pandas/openpyxl/streamlit/altair`, embeds `app.py`), copies `dist\DQT.exe` to the project root, and writes `build_info.txt` (build timestamp + source commit) for traceability.
-- Verified by `DQT.exe --check`, real server startup with HTTP 200 on `/_stcore/health`, CLI delegation (`--cli --help`, `--cli analyze`), per-user and portable storage persistence, and clean shutdown with no orphan processes.
+P0.4.6 (run `DQT.exe` on a clean Windows machine without Python installed) is the blocking gate before publishing the single-file build.
 
 ## 17. Interface design system
 
-The Stitch-approved screens are implemented through a shared visual layer rather
-than per-page CSS:
+The Stitch-approved screens are implemented in `frontend/` (React + Vite, TypeScript):
 
-- `ui/theme.py` contains the palette, typography stack, page header, KPI cards,
-  badges, severity bars, empty states and Streamlit component overrides.
-- `ui/components.py` retains download/placeholder helpers and now uses the
-  theme KPI/header behavior.
-- `ui/reports.py` renders the Reportes preview/export workspace.
-- `ui/configuration.py` renders the Configuración page; preferences are stored
-  only in `st.session_state` and do not change the engine's rules or scores.
+- `frontend/src/App.tsx` contains the layout, routing and page components.
+- `frontend/src/CleaningPanel.tsx` renders the cleaning/plan preview workspace.
+- The design system (palette, typography, KPI cards, severity bars, empty
+  states) is defined in `frontend/src/App.css` and `frontend/src/index.css`.
+- Configuration preferences are stored in browser `localStorage` and do not
+  change the engine's rules or scores.
 
-The layouts remain functional and desktop-first. All metrics come from the real
-`QualityResult` or SQLite aggregates; sample mockup values are not injected.
-`Reportes` never exports cell values and disables the sample-annex checkbox.
-`Configuración` explicitly identifies its thresholds as reference values and
-says the engine does not consume them yet. The design note is in
-`docs/design_system.md`.
+All metrics come from the real `QualityResult` or SQLite aggregates; sample
+mockup values are not injected. `Reportes` never exports cell values.
+The design note is in `docs/design_system.md`.

@@ -1,4 +1,4 @@
-"""Incident presentation logic, independent of Streamlit.
+"""Incident presentation logic, independent of the web frontend.
 
 Findings are immutable engine results. This module adds a stable identifier and
 the pending/reviewed state without modifying the analysis or its data.

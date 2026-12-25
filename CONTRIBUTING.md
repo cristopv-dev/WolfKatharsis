@@ -20,7 +20,7 @@ uv pip install -e ".[dev,app]"
 ```
 
 - `uv venv` crea un entorno virtual local (`.venv`).
-- `uv pip install -e ".[dev,app]"` instala el paquete `dqt` en modo editable desde `src/` junto con las dependencias opcionales declaradas en `pyproject.toml`: `dev` (pytest) y `app` (streamlit y altair). Es el mismo conjunto `.[dev,app]` que instala el workflow de CI.
+- `uv pip install -e ".[dev,web]"` instala el paquete `dqt` en modo editable desde `src/` junto con las dependencias opcionales declaradas en `pyproject.toml`: `dev` (pytest) y `web` (fastapi y uvicorn). Es el mismo conjunto `.[dev,web]` que instala el workflow de CI.
 
 ## Ejecutar tests
 
@@ -28,7 +28,7 @@ uv pip install -e ".[dev,app]"
 uv run pytest -q
 ```
 
-La suite cubre: ingestion CSV/XLSX (codificaciones, delimitadores, límites), profiling y diagnostics, reglas de calidad, exportación HTML/Excel y protección de fórmulas, historial y migración, UI (Streamlit AppTest), muestras sintéticas y launcher/portable. Si usas un entorno virtual ya activo, el equivalente es `python -m pytest -q` (`addopts = "-q"` ya está definido en `pyproject.toml`).
+La suite cubre: ingestion CSV/XLSX (codificaciones, delimitadores, límites), profiling y diagnostics, reglas de calidad, exportación HTML/Excel y protección de fórmulas, historial y migración, UI web (tests de imports), motor de limpieza DataMopa y muestras sintéticas. Si usas un entorno virtual ya activo, el equivalente es `python -m pytest -q` (`addopts = "-q"` ya está definido en `pyproject.toml`).
 
 ## Estilo y calidad de código
 
@@ -43,7 +43,7 @@ La suite cubre: ingestion CSV/XLSX (codificaciones, delimitadores, límites), pr
 3. Haz un fork del repositorio y crea una rama descriptiva (`feature/...` o `fix/...`).
 4. Implementa el cambio con commits claros y ejecuta la suite completa localmente.
 5. Abre un Pull Request contra la rama `main`, completando la plantilla de [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). Los PRs se revisan antes de integrarse.
-6. Al abrir un PR se ejecuta automáticamente el workflow de CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): matriz de 3 sistemas operativos × Python 3.11–3.14 que instala `.[dev,app]`, ejecuta la suite de tests y verifica los comandos CLI (`dqt --help`, `dqt detect-history --help`, `dqt backup-history --help`, `dqt migrate-history --help`, `dqt verify-migration --help`).
+6. Al abrir un PR se ejecutan automáticamente los workflows de CI ([`.github/workflows/security.yml`](.github/workflows/security.yml) y, si existe, el de tests): matriz de sistemas operativos × Python 3.11–3.14 que instala `.[dev,web]`, ejecuta la suite de tests y verifica los comandos CLI.
 
 ## Consideraciones de privacidad
 

@@ -1,7 +1,7 @@
 """Central configuration for the Data Quality Toolkit.
 
 Keeping paths, limits and score weights in one place avoids drift between the
-library, the CLI and the Streamlit interface.
+library, the CLI and the web frontend.
 """
 
 from __future__ import annotations
