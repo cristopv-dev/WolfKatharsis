@@ -274,6 +274,14 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 target = "boolean"
             else:
                 target = "numeric"
+            # Protect phone/email columns from being force-converted to numeric.
+            # These are text values that merely look numeric (e.g. "+56 9 7123 4567",
+            # "123") and must stay as text for the schema's format validator.
+            if target == "numeric" and (
+                col.lower() in ("phone", "tel", "fax", "telefono", "telefono_", "mobile", "cell", "email", "correo", "mail")
+                or any(k in col.lower() for k in ("phone", "tel", "fax"))
+            ):
+                continue
             convert_rules.append(
                 {
                     "column": col,

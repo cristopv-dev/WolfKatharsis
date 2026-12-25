@@ -96,6 +96,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
     { order: number; rule_id: string; columns: string[]; evidence: string; samples: string[]; why: string; caution: string | null }[]
   >([])
   const [skippedRules, setSkippedRules] = useState<{ rule_id: string; reason: string }[]>([])
+  const [declarative, setDeclarative] = useState<Record<string, unknown> | null>(null)
 
   const [preview, setPreview] = useState<PreviewResponse | null>(null)
   const [script, setScript] = useState<string>('')
@@ -122,6 +123,10 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
   const showSpaces = (s: string) =>
     s.replace(/ /g, '·').replace(/\t/g, '→').replace(/\u00a0/g, '␣')
 
+  const [schemaRulesApplied, setSchemaRulesApplied] = useState<
+    { rule: string; column: string; source: string; evidence: string }[]
+  >([])
+
   const buildPayload = () => ({
     operations,
     unicode_form: unicodeForm,
@@ -135,6 +140,9 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
     dup_keep: dupKeep,
     flag_key_subsets: flagKeySubsets,
     drop_constant_columns: dropConstantColumns,
+    // Forward the declarative schema so range/dedup/email rules are applied
+    // even if the user has not manually re-enabled them.
+    ...(declarative ? { declarative } : {}),
   })
 
   const fetchSuggest = async () => {
@@ -161,6 +169,8 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
       setPlanSummary(plan.plan_summary ?? '')
       setRecommendations(plan.recommendations ?? [])
       setSkippedRules(plan.skipped_rules ?? [])
+      setDeclarative(plan.declarative ?? null)
+      setSchemaRulesApplied(plan.schema_rules_applied ?? [])
       setPreview(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error inesperado')
@@ -179,6 +189,8 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
     setFlagKeySubsets([])
     setAvailableKeySubsets([])
     setDropConstantColumns(false)
+    setDeclarative(null)
+    setSchemaRulesApplied([])
     setPreview(null)
     setPlanSummary('')
     setRecommendations([])

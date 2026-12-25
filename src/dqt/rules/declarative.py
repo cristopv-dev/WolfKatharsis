@@ -110,7 +110,7 @@ def is_valid_phone(value: Any) -> bool:
 def parse_money(value: Any, currency: str | None = None) -> float | None:
     """Locale-aware currency/number parsing.
 
-    Handles "1,850.50" (en us), "89.990,00" (es), "3,150,75" (es),
+    Handles "1,850.50" (en us), "89.990,00" (es), "3,150.75" (es),
     "-15,000", "45,990" and bare integers. Returns None when unparseable.
     """
     if value is None or is_missing_value(value):
@@ -150,7 +150,6 @@ def parse_money(value: Any, currency: str | None = None) -> float | None:
 # Main entry: apply schema rules to a frame; returns (frame, quarantine)
 # ---------------------------------------------------------------------------
 
-# Rule kinds that inspect one column at a time and append quarantine entries.
 _QUARANTINE_FIELDS = ("row", "column", "value", "rule", "severity")
 
 
@@ -165,6 +164,11 @@ def apply_rules(
     Returns a new frame (catalog mappings, range flags, format conversions,
     dedup by normalized key) and a quarantine list with
     {row, column, value, rule, severity} entries. Never mutates ``frame``.
+
+    Note: The "quarantine" list is an audit log of errors, not a mechanism to
+    remove rows. Rows with format/range errors are kept in the output for
+    transparency and re-production purposes. Runners should interpret this
+    as a quality signal, not a deletion directive.
     """
     import pandas as pd
 
@@ -202,12 +206,13 @@ def apply_rules(
             else:
                 _note(idx, column, raw, f"catalog:{column}", "error")
 
-    # 2. Formats (email, phone) — flag invalid in quarantine, keep raw
+    # 2. Formats (email, phone) — note invalid in quarantine list
     formats: dict[str, Any] = rules.get("formats", {}) or {}
     for column, fmt in formats.items():
         if column not in data.columns:
             continue
         kind = fmt.get("type")
+        on_error = fmt.get("on_error", "note")
         for idx, raw in data[column].items():
             if is_missing_value(raw, missing_extra):
                 continue
@@ -216,7 +221,7 @@ def apply_rules(
             elif kind == "phone" and not is_valid_phone(raw):
                 _note(idx, column, raw, "format:phone", "error")
 
-    # 3. Ranges (min/max) — quarantine outside range, keep raw value
+    # 3. Ranges (min/max) — note out-of-range/parse errors in quarantine
     ranges: dict[str, Any] = rules.get("ranges", {}) or {}
     for column, spec in ranges.items():
         if column not in data.columns:
@@ -234,7 +239,6 @@ def apply_rules(
             if out:
                 if how == "quarantine":
                     _note(idx, column, raw, "range:out", "error")
-                # flag mode: add an audit column (documented, no schema pollution)
 
     # 4. Numeric coercion for declared numeric columns (from ranges/catalogs money)
     numeric_specs: dict[str, Any] = schema.get("numeric_columns", {}) or {}
@@ -318,7 +322,7 @@ def rules_runtime_source() -> str:
     import inspect
 
     consts = (
-        "DEFAULT_MISSING_TOKENS = " + repr(tuple(DEFAULT_MISSING_TOKENS)) + "\n\n\n"
+        'DEFAULT_MISSING_TOKENS = ' + repr(tuple(DEFAULT_MISSING_TOKENS)) + "\n\n\n"
         + "import re as _dqt_re\n"
         + "_EMAIL_RE = _dqt_re.compile(" + repr(_EMAIL_RE.pattern) + ")\n\n\n"
     )

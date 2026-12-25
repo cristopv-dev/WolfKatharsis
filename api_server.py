@@ -214,9 +214,15 @@ def suggest_clean() -> dict[str, Any]:
 @app.post("/api/clean/script")
 def export_clean_script(payload: dict[str, Any]) -> dict[str, str]:
     from dqt.cleaning import generate_python_script
+    from dqt.rules.declarative import plan_with_schema
 
     result = _STATE["result"]
     file_name = result.file_name if result is not None else "input.csv"
+    # Defensive: ensure the declarative schema is always in the plan so the
+    # generated script applies range/dedup/email rules even if the client
+    # (e.g. the React frontend) dropped the `declarative` key.
+    if "declarative" not in payload:
+        payload = plan_with_schema(payload)
     return {"script": generate_python_script(payload, input_file=file_name)}
 
 
@@ -225,6 +231,7 @@ def preview_clean(payload: dict[str, Any]) -> dict[str, Any]:
     from dqt.application.analyze import analyze_dataset
     from dqt.cleaning import run_plan_on_copy
     from dqt.models import Dataset
+    from dqt.rules.declarative import plan_with_schema
 
     frame = _STATE["frame"]
     result = _STATE["result"]
@@ -236,6 +243,11 @@ def preview_clean(payload: dict[str, Any]) -> dict[str, Any]:
             status_code=400,
             detail="Formato de payload antiguo ('convert_column'). Recarga el frontend (Ctrl+Shift+R) para usar 'convert_rules' multi-columna.",
         )
+
+    # Defensive: ensure the declarative schema is always in the plan so
+    # range/dedup/email rules are applied even if the client dropped `declarative`.
+    if "declarative" not in payload:
+        payload = plan_with_schema(payload)
 
     after, stats = run_plan_on_copy(frame, payload)
     score_before = round(float(result.components.score), 2)
@@ -288,6 +300,8 @@ def preview_clean(payload: dict[str, Any]) -> dict[str, Any]:
         "columns_added": stats["columns_added"],
         "columns_removed": stats["columns_removed"],
         "conversion_errors": stats["conversion_errors"][:50],
+        "quarantine": stats.get("quarantine", []),
+        "declarative_applied": stats.get("declarative_applied", False),
         "diff_rows": stats["diff_rows"][:50],
     }
 
@@ -297,6 +311,7 @@ def apply_clean(payload: dict[str, Any]) -> dict[str, Any]:
     from dqt.application.analyze import analyze_dataset
     from dqt.cleaning import run_plan_on_copy
     from dqt.models import Dataset
+    from dqt.rules.declarative import plan_with_schema
 
     frame = _STATE["frame"]
     result = _STATE["result"]
@@ -309,6 +324,10 @@ def apply_clean(payload: dict[str, Any]) -> dict[str, Any]:
             status_code=400,
             detail="Formato de payload antiguo ('convert_column'). Recarga el frontend (Ctrl+Shift+R) para usar 'convert_rules' multi-columna.",
         )
+
+    # Defensive: ensure the declarative schema is always in the plan.
+    if "declarative" not in payload:
+        payload = plan_with_schema(payload)
 
     after, stats = run_plan_on_copy(frame, payload)
     audit_cols = set(stats["columns_added"])
@@ -329,6 +348,8 @@ def apply_clean(payload: dict[str, Any]) -> dict[str, Any]:
         "rows_affected": stats["rows_affected"],
         "rows_removed": stats["rows_removed"],
         "conversion_errors": len(stats["conversion_errors"]),
+        "quarantine": stats.get("quarantine", []),
+        "declarative_applied": stats.get("declarative_applied", False),
         **_serialize_result(new_result, demo_active=bool(_STATE["demo_active"])),
     }
 
