@@ -1,0 +1,6 @@
+lead_id,contact_name,email,phone,ltv_usd,segment,last_contact,opt_in,opt_in_raw_invalid,last_contact_raw_invalid,phone_raw_invalid
+Crm-10,Camila Soto,camila.soto@empresa.cl,56971112233.0,4800.0,Enterprise,2026-12-10,True,,,
+Crm-11,Andrés Vega,andres.vega@@mail.com,,-250.0,SMB,,,maybe,2026-06-31,
+Crm-12,Laura Gómez,sin-correo,,,Mid-Market,,True,,invalid,+1-555-0199
+Crm-13,Tomás Herrera,t.herrera@mail.cl,123.0,1235050.0,Enterprise,2026-11-30,False,,,
+Crm-14,Elena Ríos,elena@mail.cl,,999999999.0,Tbd,,,,2026-02-29,

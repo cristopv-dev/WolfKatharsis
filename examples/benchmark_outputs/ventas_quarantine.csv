@@ -1,0 +1,4 @@
+row,column,value,rule,severity
+4,channel,Store,catalog:channel,error
+4,amount_usd,-150.0,range:out,error
+3,(order_id),"('Ord-1003',)",dedup:key,error

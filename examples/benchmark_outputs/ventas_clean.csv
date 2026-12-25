@@ -1,0 +1,6 @@
+order_id,customer,channel,amount_usd,order_date,order_status,country,notes,order_id_is_missing,flag_dup_channel
+Ord-1001,Comercial Sur,web,1250.0,2026-11-05,Completed,Chile,ok,False,True
+Ord-1002,Importadora Norte,app,,2026-11-10,Pending,Chile,sin monto,False,False
+Ord-1003,Retail Centro,web,890.5,2026-11-12,Completed,Chile,normal,False,True
+Ord-1004,Logística Oeste,Store,-150.0,2025-13-45,Cancelled,Null,monto negativo,False,False
+,Bodega Este,Tbd,,2024-06-31,Unknown_Status,Argentina,id vacio,True,False

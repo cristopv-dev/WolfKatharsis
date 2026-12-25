@@ -1,0 +1,6 @@
+shipment_id,carrier,address_raw,weight_kg,packages,dispatch_date,state,tracking,dispatch_date_raw_invalid,shipment_id_is_missing
+Shp-901,Chilexpress,"Av. Providencia 1234, Depto 5B Providencia, Santiago",12.5,2.0,2026-12-01,Delivered,Trk-001,,False
+Shp-902,Starken,"Calle Los Aromos 45, Bodega 3",-4.2,,,In_Transit,Null,2026-02-30,False
+,Blueexpress,"Ruta 5 Sur Km 210, Parcela 8",1450.75,15.0,,Delayed,Err-Track,not-a-date,True
+Shp-904,Dhl,"Torre Costanera, Piso 18 Obs: Entregar Con Firma",,-1.0,,Pending,Tbd,2026/13/05,False
+Shp-905,Fedex,"Pasaje Uno 99, Comuna Sur",850.0,3.0,2026-11-28,Delivered,Trk-005,,False

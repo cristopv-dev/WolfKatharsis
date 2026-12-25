@@ -1,0 +1,7 @@
+row,column,value,rule,severity
+1,email,CAMILA.SOTO@empresa,format:email,error
+2,email,andres.vega@@mail.com,format:email,error
+3,email,sin-correo,format:email,error
+4,phone,123.0,format:phone,error
+2,ltv_usd,-250.0,range:out,error
+1,(lead_id),"('Crm-10',)",dedup:key,error

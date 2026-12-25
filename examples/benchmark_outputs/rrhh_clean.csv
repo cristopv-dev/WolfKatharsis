@@ -1,0 +1,6 @@
+emp_id,full_name,department,role,salary_usd,hire_date,email,status,hire_date_raw_invalid,emp_id_is_missing
+Emp-001,Ana Pérez,Rrhh,Analista,1850.5,2024-03-01,ana.perez@empresa.cl,Active,,False
+Emp-002,Luis Soto,It,Dev,,2025-01-15,luis.soto@@empresa.cl,Active,,False
+Emp-003,María Rojas,Finance,Controller,3150.75,2023-07-10,m.rojas@empresa.cl,Active,,False
+Emp-004,Pedro Díaz,Null,Soporte,-500.0,,pedro-sin-arroba,On_Leave,2026-02-30,False
+,Sofía Mora,Sales,Ejecutiva,,,sofia@empresa.cl,Terminated,not-a-date,True

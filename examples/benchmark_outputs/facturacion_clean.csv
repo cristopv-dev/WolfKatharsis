@@ -1,0 +1,6 @@
+invoice_id,tax_id,client_name,gross_amount,currency,issue_date,payment_state,notes,issue_date_raw_invalid,notes_is_missing,flag_dup_client_name_gross_amount
+FAC-501,76.123.456-7,Constructora Andina,1450000.0,CLP,2026-11-02,Paid,Ok,,False,True
+fac-502,12345678-K,Servicios Sur Spa,2500.75,USD,2026-11-02,Pagado,Coma Decimal,,False,False
+FAC-503,INVALID-RUT,Comercial Norte,-300.0,CLP,,Overdue,Espacios,2026-04-31,False,False
+FAC-504,NULL,Logística Pacífico,,EUR,,Pending,Null,not-a-date,True,False
+FAC-505,77.987.654-3,Retail Centro,890250.5,CLP,2026-12-01,Paid,,,True,False

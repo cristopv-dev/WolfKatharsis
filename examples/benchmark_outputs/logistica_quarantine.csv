@@ -1,0 +1,4 @@
+row,column,value,rule,severity
+2,weight_kg,"-4,20",range:out,error
+4,packages,-1.0,range:out,error
+1,(shipment_id),"('Shp-901',)",dedup:key,error

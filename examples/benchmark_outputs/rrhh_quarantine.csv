@@ -1,0 +1,6 @@
+row,column,value,rule,severity
+1,email,luis.soto@@empresa.cl,format:email,error
+3,email,m.rojas@empresa,format:email,error
+4,email,pedro-sin-arroba,format:email,error
+4,salary_usd,-500,range:out,error
+3,(emp_id),"('Emp-003',)",dedup:key,error

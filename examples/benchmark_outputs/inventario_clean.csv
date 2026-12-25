@@ -1,0 +1,6 @@
+sku,item_name,qty,unit,warehouse,last_audit,batch_code,status,last_audit_raw_invalid,sku_is_missing
+Inv-10,Cable Utp Cat6,120.0,rollos,Bodega Norte,2026-10-01,L-01,ok,,False
+Inv-11,Switch 24P,,unidades,Central,,Null,review,2026-02-30,False
+,Patch Panel,15.0,u,N/A,,B-99,Active,invalid,True
+Inv-13,Rack 42U,1250.5,kg,Sur,2026-11-18,B-12,ok,,False
+Inv-14,Fibra Óptica,0.0,metros,Bodega Sur,2026-09-05,Tbd,damaged,,False
