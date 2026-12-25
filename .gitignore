@@ -40,6 +40,12 @@ Thumbs.db
 # Artefactos generados concretos
 DQT_Portable.exe
 IniciarDQT.exe
+DQT.exe
+DQT_app/
+build_info.txt
+frontend/node_modules/
+frontend/dist/
+scratch/
 
 # Herramientas locales
 .idea/

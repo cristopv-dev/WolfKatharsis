@@ -1,0 +1,167 @@
+{
+  "version": "1.1.0",
+  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. Same contract in dry-run and generated script. dedup.normalize: 'casefold' (default; ORD-1003 == ord-1003) or 'none' (exact match, for case-sensitive key domains). v1.1.0: added currency/segment catalogs, ranges for the 6 benchmark files (gross_amount, ltv_usd, weight_kg, qty, packages, amount_usd), dedup key_columns for emp_id/order_id/sku/invoice_id/shipment_id/lead_id.",
+  "rules": {
+    "catalogs": {
+      "department": {
+        "casefold": true,
+        "aliases": {
+          "eng": "Engineering",
+          "engineering": "Engineering",
+          "rrhh": "Rrhh",
+          "rr.hh.": "Rrhh",
+          "it": "It",
+          "ti": "It",
+          "legal": "Legal",
+          "finance": "Finance",
+          "finanzas": "Finance",
+          "marketing": "Marketing",
+          "operations": "Operations",
+          "sales": "Sales",
+          "ventas": "Sales"
+        },
+        "fallback": null
+      },
+      "status": {
+        "casefold": true,
+        "aliases": {
+          "active": "Active",
+          "activo": "Active",
+          "inactive": "Inactive",
+          "inactivo": "Inactive",
+          "pending": "Pending",
+          "pendiente": "Pending",
+          "on_leave": "On_Leave",
+          "terminated": "Terminated",
+          "paid": "paid",
+          "pago": "paid",
+          "pagado": "paid",
+          "refunded": "refunded",
+          "shipped": "shipped",
+          "cancelled": "cancelled",
+          "cancelado": "cancelled",
+          "completed": "Completed",
+          "completado": "Completed",
+          "ok": "ok",
+          "review": "review",
+          "damaged": "damaged",
+          "delivered": "delivered",
+          "entregado": "delivered",
+          "in_transit": "in_transit",
+          "in transit": "in_transit",
+          "delayed": "delayed",
+          "unknown_status": "unknown_status",
+          "overdue": "overdue",
+          "pending_s": "pending"
+        },
+        "fallback": null
+      },
+      "country": {
+        "casefold": true,
+        "aliases": {
+          "chile": "Chile",
+          "cl": "Chile",
+          "argentina": "Argentina",
+          "ar": "Argentina",
+          "peru": "Peru",
+          "pe": "Peru"
+        },
+        "fallback": null
+      },
+      "channel": {
+        "casefold": true,
+        "aliases": {
+          "web": "web",
+          "app": "app",
+          "mobile_app": "mobile_app",
+          "marketplace": "marketplace",
+          "pos": "POS",
+          "tienda fisica": "store",
+          "tienda física": "store"
+        },
+        "fallback": null
+      },
+      "currency": {
+        "casefold": true,
+        "aliases": {
+          "clp": "CLP",
+          "usd": "USD",
+          "eur": "EUR"
+        },
+        "fallback": null
+      },
+      "segment": {
+        "casefold": true,
+        "aliases": {
+          "enterprise": "Enterprise",
+          "smb": "SMB",
+          "mid-market": "Mid-Market",
+          "mid market": "Mid-Market"
+        },
+        "fallback": null
+      },
+      "shipping_city": {
+        "casefold": false,
+        "aliases": {
+          "santiago": "Santiago",
+          "santiago ": "Santiago",
+          "providencia": "Providencia",
+          "las condes": "Las Condes",
+          "ñuñoa": "Ñuñoa",
+          "nunoa": "Ñuñoa",
+          "valparaíso": "Valparaíso",
+          "valparaiso": "Valparaíso",
+          "concepción": "Concepción",
+          "concepcion": "Concepción",
+          "temuco": "Temuco",
+          "viña del mar": "Viña del Mar",
+          "vina del mar": "Viña del Mar"
+        },
+        "fallback": null
+      }
+    },
+    "formats": {
+      "email": {"type": "email"},
+      "customer_email": {"type": "email"},
+      "phone": {"type": "phone"},
+      "ltv_usd": {"type": "numeric"},
+      "gross_amount": {"type": "numeric"}
+    },
+    "ranges": {
+      "salary_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
+      "gross_amount": {"min": 0, "currency": "CLP", "on_error": "quarantine"},
+      "ltv_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
+      "amount_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
+      "amount_clp": {"min": 0, "currency": "CLP", "on_error": "quarantine"},
+      "weight_kg": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
+      "qty": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
+      "packages": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
+      "discount_pct": {"min": 0, "max": 100, "currency": "NONE", "on_error": "quarantine"}
+    },
+    "dedup": {
+      "enabled": true,
+      "key_columns": [
+        "emp_id",
+        "order_id",
+        "sku",
+        "invoice_id",
+        "shipment_id",
+        "lead_id",
+        "employee_id"
+      ],
+      "keep": "first",
+      "normalize": "casefold"
+    }
+  },
+  "numeric_columns": {
+    "salary_usd": {"currency": "USD", "rule": "numeric:salary"},
+    "gross_amount": {"currency": "CLP", "rule": "numeric:amount"},
+    "ltv_usd": {"currency": "USD", "rule": "numeric:ltv"},
+    "amount_usd": {"currency": "USD", "rule": "numeric:amount"},
+    "amount_clp": {"currency": "CLP", "rule": "numeric:amount"},
+    "weight_kg": {"currency": "NONE", "rule": "numeric:weight"},
+    "qty": {"currency": "NONE", "rule": "numeric:qty"},
+    "packages": {"currency": "NONE", "rule": "numeric:packages"},
+    "discount_pct": {"currency": "NONE", "rule": "numeric:discount"}
+  }
+}

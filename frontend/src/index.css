@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #9B2F00;
+  --color-primary-hover: #C2410C;
+  --color-primary-soft: #FFECE7;
+  --color-secondary: #006A63;
+  --color-secondary-container: #99EFE5;
+  --color-on-secondary-container: #00504A;
+  --color-tertiary: #0051AF;
+  --color-tertiary-container: #D8E2FF;
+  --color-on-tertiary-container: #002E69;
+  --color-error: #BA1A1A;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #93000A;
+  --color-warning: #9A4A00;
+  --color-warning-container: #FFEDD5;
+  --color-on-warning-container: #7C2D12;
+  --color-success: #15803D;
+  --color-success-container: #DCFCE7;
+  --color-on-success-container: #14532D;
+  --color-canvas: #FFF8F5;
+  --color-rail: #FCF2EB;
+  --color-surface: #FFFFFF;
+  --color-surface-low: #FCF2EB;
+  --color-surface-mid: #F6ECE6;
+  --color-surface-high: #EAE1DA;
+  --color-ink: #1F1B17;
+  --color-ink-muted: #59413A;
+  --color-border: #E1BFB5;
+  --color-border-strong: #8D7168;
+
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Space Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+html, body {
+  background-color: #FFF8F5;
+  color: #1F1B17;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

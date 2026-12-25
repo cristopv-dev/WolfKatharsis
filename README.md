@@ -5,7 +5,7 @@
 The project is designed to run locally: no file contents are sent out, no external services are called, and no telemetry is collected. All examples and tests use synthetic data.
 
 - **Engine:** Python + Pandas, independent of the interface.
-- **Interfaces:** Streamlit dashboard, CLI, lightweight starter and single-file portable build (`DQT_Portable.exe`).
+- **Interfaces:** Streamlit dashboard, CLI, and a single-file executable (`DQT.exe`) for Windows.
 - **Outputs:** standalone HTML report and multi-sheet Excel report.
 - **History:** optional local SQLite metadata only (no rows, values or samples).
 - **Tests:** pytest unit and integration suites.
@@ -73,12 +73,14 @@ No screenshots are included in this repository. The interface is local and may c
 data-quality-toolkit/
 ├── app.py                         # Streamlit dashboard
 ├── main.py                        # CLI
-├── IniciarDQT.py                  # launcher source
-├── IniciarDQT.exe                 # lightweight starter (launcher; build output, not versioned)
-├── build_exe.bat                  # rebuild the lightweight launcher
-├── standalone_entry.py            # PyInstaller entry for the portable build
-├── DQT_Portable.exe               # single-file portable build (build output, not versioned)
-├── build_portable.bat             # rebuild the portable build
+├── dqt_entry.py                   # PyInstaller entry point (unified executable)
+├── DQT.exe                        # single-file executable (build output, not versioned)
+├── build_dqt.bat                  # rebuild DQT.exe
+├── build_info.txt                 # build traceability (timestamp + commit)
+├── IniciarDQT.py                  # legacy launcher source (kept for reference)
+├── standalone_entry.py            # legacy PyInstaller entry (kept for reference)
+├── build_exe.bat                  # legacy launcher build script (kept for reference)
+├── build_portable.bat             # legacy portable build script (kept for reference)
 ├── pyproject.toml
 ├── uv.lock                       # locked dependencies of the dev environment
 ├── .gitignore
@@ -358,85 +360,56 @@ Options:
 
 The CLI prints the score and issue count and writes new timestamped reports; it never writes to the input file.
 
-### Lightweight launcher (`IniciarDQT.exe`)
+### Single executable (`DQT.exe`)
 
-`IniciarDQT.exe` is a small PyInstaller launcher for the project. Double-click it from the project root and it will:
+`DQT.exe` is a PyInstaller **onefile** build with the Python runtime, Streamlit, the engine and `app.py` embedded. It is the **official** way to run DQT on Windows: it does not need `.venv`, the source folder or a Python installation. It is the successor of the legacy `IniciarDQT.exe` launcher and `DQT_Portable.exe` builds (kept in the repository for reference, but not needed).
 
-1. Verify `app.py` and `.venv\Scripts\python.exe`.
-2. Pick a free localhost port (default behavior; `--port` fixes one).
-3. Start Streamlit bound to `127.0.0.1` with telemetry disabled.
-4. Open the default browser at the local URL.
-5. Keep the console open with the server URL; closing the window stops the platform.
+Double-click it from anywhere and it starts a local server, then opens the default browser **only after** the server health check (`/_stcore/health`) confirms it is ready (timeout 60 s).
 
-It is a **starter**, not a standalone bundled application: keep the `.exe` together with `app.py`, the project folder and `.venv`. If dependencies are missing, the launcher prints the install command instead of silently downloading anything.
+Modes:
 
-Useful options (also forwarded by the exe):
+| Command | Behaviour |
+|---|---|
+| `DQT.exe` | Starts the Streamlit UI, per-user storage (`%LOCALAPPDATA%\DQT`). |
+| `DQT.exe --portable` | Starts the UI with storage next to the executable (`.data/`, `reports/`). |
+| `DQT.exe --cli [args]` | Delegates the remaining arguments to the DQT CLI (`analyze`, `backup-history`, …). |
+| `DQT.exe --check` | Verifies the frozen environment and prints runtime/storage paths. Useful for support. |
+| `DQT.exe --no-browser` | Starts the server without opening the default browser (testing, remote sessions). |
+| `DQT.exe --port N` | Fixes the local port instead of auto-selecting a free one. |
 
-```bat
-IniciarDQT.exe --check
-IniciarDQT.exe --no-browser --port 8765
-```
-
-`--check` validates the environment; `--no-browser` is useful for testing/remote sessions; `--port` avoids automatic port selection.
-
-Rebuild the executable after changing the launcher:
-
-Windows:
+Examples:
 
 ```bat
-uv pip install --python .venv\Scripts\python.exe ".[build]"
-build_exe.bat
+DQT.exe --check
+DQT.exe --portable
+DQT.exe --cli analyze sample_data\clean_dataset.csv
+DQT.exe --no-browser --port 8765
 ```
 
-macOS/Linux:
+Storage:
 
-```bash
-uv pip install --python .venv/bin/python ".[build]"
-```
+- **Default (per-user):** data and reports go to `%LOCALAPPDATA%\DQT` (`history.db`, `reports/`). This keeps the executable folder clean and is the recommended mode.
+- **Portable:** `DQT.exe --portable` stores data in a `.data/` folder next to the executable. The storage folder is the **real** executable directory — never PyInstaller's temporary `_MEIPASS` extraction directory.
+- `DQT_DATA_DIR` / `DQT_REPORTS_DIR` environment variables are honored when set explicitly (they take precedence over the defaults; `--portable` overrides them to the executable folder).
 
-The repository's `.bat` build scripts are Windows-only; on macOS/Linux use PyInstaller with a platform-specific command or script.
+First startup notes:
 
-`build_exe.bat` runs PyInstaller in one-file/console mode, copies `dist\IniciarDQT.exe` to the project root, and cleans temporary build folders. The built launcher was verified with `--check` and by starting the real server and receiving HTTP 200 on `/_stcore/health` and `/`.
+- **Startup time:** about **16 s** on this machine after onefile extraction (extraction varies ~15–48 s depending on disk/antivirus). The console shows progress messages; the browser opens only when the server is actually ready.
+- **Windows SmartScreen:** the executable is not code-signed, so on first run Windows may warn "Windows protected your PC". Click **More info → Run anyway**. This is expected for an unsigned local build.
+- It opens the default browser; it is not a native desktop window. Close the console window (or Ctrl+C) to stop the server — no background processes remain.
 
-### Portable single executable (`DQT_Portable.exe`)
-
-`DQT_Portable.exe` is a PyInstaller **onefile** build with the Python runtime, Streamlit, the engine and `app.py` embedded. It does not need `.venv` or the source folders. Double-click it and it starts a local server and opens the default browser.
-
-The demo datasets are generated in code by `src/dqt/demo_data.py`, so the portable build does not need the `sample_data/` folder.
-
-- Size: about 102 MB.
-- Reports/history are written next to the `.exe` (`.data`, `reports/`), because a frozen build must use a writable project root.
-- Startup measured at about **15.6 s** in the final test with `.venv` hidden; onefile extraction varied between roughly 15 and 48 s depending on temp extraction/antivirus. This is the main tradeoff versus a folder build.
-- An `--onedir` build (about 256 MB folder, not a single exe) started in about **1.3 s** in the same test. If startup time matters more than a single file, that folder is the faster option.
-- It opens the default browser; it is not a native desktop window.
-
-Options:
-
-```bat
-DQT_Portable.exe --check
-DQT_Portable.exe --no-browser --port 8775
-```
-
-`--check` verifies that the build is frozen and prints the runtime/project/data paths. `--no-browser` is useful for testing; `--port` fixes the local port.
-
-Rebuild:
-
-Windows:
+Rebuild (Windows):
 
 ```bat
 uv pip install --python .venv\Scripts\python.exe ".[build]"
-build_portable.bat
+build_dqt.bat
 ```
 
-macOS/Linux:
+`build_dqt.bat` runs PyInstaller in one-file/console mode (`--collect-all dqt/pandas/openpyxl/streamlit/altair`, embeds `app.py`), copies `dist\DQT.exe` to the project root, and writes `build_info.txt` with the build timestamp and source commit for traceability.
 
-```bash
-uv pip install --python .venv/bin/python ".[build]"
-```
+> **Legacy launchers.** `IniciarDQT.exe` (lightweight starter requiring `.venv`) and `DQT_Portable.exe` (previous portable build without per-user/portable mode separation) remain in the repository for reference. New deployments should use `DQT.exe`.
 
 The repository's `.bat` build scripts are Windows-only; on macOS/Linux use PyInstaller with a platform-specific command or script.
-
-`build_portable.bat` runs PyInstaller with the required Streamlit/data collections, copies `dist\DQT_Portable.exe` to the project root, and cleans temporary folders. The final executable was tested with `.venv` hidden: it started, served HTTP 200 on `/_stcore/health` and `/`, and `--check` reported `frozen: True` with the project root next to the exe.
 
 ## 11. Example analysis
 
@@ -696,39 +669,31 @@ En el panel izquierdo, el expandible **Datos de prueba** incluye dos datasets si
 python main.py sample_data\dirty_dataset.csv --format both --out reports
 ```
 
-**Inicio con doble clic:** doble clic en `IniciarDQT.exe` desde la raiz del proyecto. Verifica el entorno, elige un puerto libre, inicia Streamlit en `127.0.0.1`, abre el navegador y deja la consola abierta; cierra la ventana para detenerlo. Es un iniciador, no un .exe independiente: mantener junto `app.py` y `.venv`. Opciones: `--check`, `--no-browser`, `--port`.
+**Inicio con doble clic:** doble clic en `DQT.exe` desde cualquier carpeta. Es un ejecutable autocontenido con Python y Streamlit embebidos: no necesita `.venv`, el código fuente ni Python instalado. Inicia el servidor en `127.0.0.1`, espera a que esté realmente listo (comprobación de salud, hasta 60 s) y solo entonces abre el navegador. Cierra la consola (o Ctrl+C) para detenerlo; no quedan procesos en segundo plano.
+
+Por defecto guarda datos e historial en `%LOCALAPPDATA%\DQT`; con `--portable` los guarda en una carpeta `.data/` junto al ejecutable. Opciones:
+
+```bat
+DQT.exe                  DQT.exe --portable        DQT.exe --cli analyze sample_data\clean_dataset.csv
+DQT.exe --check          DQT.exe --no-browser      DQT.exe --port 8765
+```
+
+- `--check`: verifica el entorno empaquetado e imprime rutas de almacenamiento (soporte).
+- `--portable`: almacenamiento junto al ejecutable (`.data/`, `reports/`), nunca en la carpeta temporal de extracción.
+- `--cli ...`: delega los argumentos restantes a la CLI (`analyze`, `backup-history`, …).
+- `--no-browser`: no abre el navegador (pruebas, sesiones remotas).
+- `--port N`: fija el puerto local en lugar de elegir uno libre.
+
+Primer arranque: tarda ~16 s en esta máquina (extracción del onefile, ~15-48 s según disco/antivirus). El ejecutable no está firmado; Windows SmartScreen puede avisar "Windows protegió su equipo" → **Más información → Ejecutar de todas formas**. Solo se descarga/reconstruye en Windows; en macOS/Linux usa PyInstaller con un comando específico de la plataforma.
 
 Para reconstruirlo en Windows:
 
 ```bat
 uv pip install --python .venv\Scripts\python.exe ".[build]"
-build_exe.bat
+build_dqt.bat
 ```
 
-En macOS/Linux:
-
-```bash
-uv pip install --python .venv/bin/python ".[build]"
-```
-
-Los scripts `.bat` del repositorio son solo de Windows; en macOS/Linux usa PyInstaller con un comando o script específico de la plataforma.
-
-**Versión portable:** `DQT_Portable.exe` es un único .exe con Python y Streamlit embebidos; no necesita `.venv` ni las carpetas fuente. Pesa unos 102 MB y guarda reportes/historial junto a él. El arranque medido fue de ~15.6 s en la prueba final, con variación de ~15-48 s según extracción temporal/antivirus; una build `--onedir` (carpeta de ~256 MB) arranca en ~1.3 s, pero no es un único .exe. Opciones: `--check`, `--no-browser`, `--port`.
-
-Para reconstruirlo en Windows:
-
-```bat
-uv pip install --python .venv\Scripts\python.exe ".[build]"
-build_portable.bat
-```
-
-En macOS/Linux:
-
-```bash
-uv pip install --python .venv/bin/python ".[build]"
-```
-
-Los scripts `.bat` del repositorio son solo de Windows; en macOS/Linux usa PyInstaller con un comando o script específico de la plataforma. Abre el navegador por defecto; no es una ventana nativa.
+`build_dqt.bat` genera `DQT.exe` (un solo archivo) y escribe `build_info.txt` con la fecha del build y el commit del código fuente para trazabilidad. Los scripts `.bat` del repositorio son solo de Windows; en macOS/Linux usa PyInstaller con un comando o script específico de la plataforma.
 
 **Tests:**
 

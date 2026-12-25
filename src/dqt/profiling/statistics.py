@@ -220,10 +220,14 @@ def profile_column(
     )
 
 
-def profile_dataframe(frame: pd.DataFrame) -> tuple[ColumnProfile, ...]:
+def profile_dataframe(
+    frame: pd.DataFrame,
+    *,
+    mask: pd.DataFrame | None = None,
+) -> tuple[ColumnProfile, ...]:
     """Profile every column in a dataframe."""
 
-    mask = missing_mask(frame)
+    mask = missing_mask(frame) if mask is None else mask
     return tuple(
         profile_column(frame[column], len(frame), mask[column]) for column in frame.columns
     )

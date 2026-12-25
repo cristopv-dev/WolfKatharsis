@@ -15,11 +15,16 @@ class MissingValuesRule(Rule):
     category = "missing"
     severity = Severity.MEDIUM
 
-    def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
+    def check(
+        self,
+        frame: pd.DataFrame,
+        *,
+        missing_mask_df: pd.DataFrame | None = None,
+    ) -> list[RuleFinding]:
         if frame.empty or frame.shape[1] == 0:
             return []
 
-        mask = missing_mask(frame)
+        mask = missing_mask(frame) if missing_mask_df is None else missing_mask_df
         findings: list[RuleFinding] = []
 
         for column in frame.columns:

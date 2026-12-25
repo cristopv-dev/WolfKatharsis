@@ -1,0 +1,552 @@
+"""Automated anti-hardcoding tests for the dynamic cleaning engine."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+
+from dqt.application.analyze import analyze_dataset
+from dqt.cleaning import generate_python_script, run_plan_on_copy, suggest_plan_from_result
+from dqt.demo_data import build_demo_dataset
+from dqt.models import Dataset
+
+
+def _eval_without_audit_cols(df: pd.DataFrame, audit_cols: list[str], name: str):
+    clean = df.drop(columns=[c for c in df.columns if c in set(audit_cols)])
+    return analyze_dataset(Dataset(frame=clean, file_name=f"{name}.csv", source_type="csv", sheet=None))
+
+
+def test_demo_dirty_improves_score_and_consistency() -> None:
+    df = build_demo_dataset("dirty")
+    before = analyze_dataset(Dataset(frame=df, file_name="dirty.csv", source_type="csv", sheet=None))
+    plan = suggest_plan_from_result(before, df)
+    after, stats = run_plan_on_copy(df, plan)
+    after_res = _eval_without_audit_cols(after, stats["columns_added"], "dirty")
+
+    # Consistency mask bug fixed: before consistency < 100%, after == 100%
+    assert before.components.consistency_ratio > 0
+    assert after_res.components.consistency_ratio == 0
+    # Score improves coherently
+    assert after_res.components.score > before.components.score
+    # Exact duplicate removal with keep='first' removes 2 extra rows (12 -> 10)
+    assert stats["rows_removed_dedup"] == 2
+    assert len(after) == 10
+    # standardize_case must NOT corrupt emails or short constant codes
+    assert "email" not in plan["case_columns"]
+    assert "country" not in plan["case_columns"]
+    assert all("@" in v and v == v.lower() for v in after["email"])
+    assert all(v == "ES" for v in after["country"])
+    # No false missing_values alerts from audit columns
+    for f in after_res.findings:
+        assert f.column not in set(stats["columns_added"])
+
+
+def test_synthetic_hr_domain_no_hardcoding() -> None:
+    df_hr = pd.DataFrame({
+        "emp_id": ["E01", "E02", "E03", "E04", "E05", "E02"],
+        "full_name": [" alice smith ", "BOB JONES", "Charlie  Lee", "Dana Kim", "Evan Fox", "BOB JONES"],
+        "salary_usd": ["50000", "invalid", "62000", "", "71000", "invalid"],
+        "hire_date": ["15/03/2023", "2023-04-01", "02/05/2023", "", "2023-07-10", "2023-04-01"],
+        "region": ["NA", "NA", "NA", "NA", "NA", "NA"],
+    })
+    before = analyze_dataset(Dataset(frame=df_hr, file_name="hr.csv", source_type="csv", sheet=None))
+    plan = suggest_plan_from_result(before, df_hr)
+    after, stats = run_plan_on_copy(df_hr, plan)
+    after_res = _eval_without_audit_cols(after, stats["columns_added"], "hr")
+
+    assert after_res.components.score > before.components.score
+    assert stats["rows_removed_dedup"] == 1
+    assert len(after) == 5
+
+    # Execute generated Python script and compare actual values cell-by-cell
+    with tempfile.TemporaryDirectory() as tmp:
+        in_csv = Path(tmp) / "hr.csv"
+        out_csv = Path(tmp) / "hr_clean.csv"
+        py_file = Path(tmp) / "pipe.py"
+        df_hr.to_csv(in_csv, index=False)
+        py_file.write_text(generate_python_script(plan, input_file=str(in_csv)), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(py_file), str(in_csv), str(out_csv)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Saved" in proc.stdout
+        df_script = pd.read_csv(out_csv, dtype=str, keep_default_na=False)
+        df_dry = after
+        assert list(df_script.columns) == list(df_dry.columns)
+        assert df_script.shape == df_dry.shape
+        # Exact cell-by-cell comparison (normalizing missing/null/None)
+        s_vals = _norm_cells(df_script)
+        d_vals = _norm_cells(df_dry)
+        assert s_vals == d_vals, f"Value mismatch: {s_vals} != {d_vals}"
+
+
+def test_demo_clean_suggests_empty_plan() -> None:
+    df = build_demo_dataset("clean")
+    before = analyze_dataset(Dataset(frame=df, file_name="clean.csv", source_type="csv", sheet=None))
+    plan = suggest_plan_from_result(before, df)
+
+    assert before.components.score == 100.0
+    assert plan["operations"] == []
+    assert plan["convert_rules"] == []
+    assert plan["missing_rules"] == []
+    assert not plan["drop_duplicates"]
+    assert "no presenta anomalías" in plan["plan_summary"].lower()
+    assert plan["recommendations"] == []
+
+
+def test_evidence_strictness_headers_only_vs_double_spaces() -> None:
+    df_headers = pd.DataFrame({
+        "Nombre Cliente": ["Ana", "Luis", "Sofía"],
+        "Ciudad": ["Lima", "Bogotá", "Quito"],
+    })
+    res_h = analyze_dataset(Dataset(frame=df_headers, file_name="clientes.csv", source_type="csv", sheet=None))
+    plan_h = suggest_plan_from_result(res_h, df_headers)
+    assert "normalize_columns" in plan_h["operations"]
+    assert "normalize_whitespace" not in plan_h["operations"]
+    assert "trim_whitespace" not in plan_h["operations"]
+    skipped_ids = {s["rule_id"] for s in plan_h["skipped_rules"]}
+    assert "normalize_whitespace" in skipped_ids
+    assert "trim_whitespace" in skipped_ids
+
+    df_ws = pd.DataFrame({
+        "nombre_cliente": ["Ana   Pérez", "Luis  Gómez", "Sofía Díaz"],
+        "ciudad": ["Lima", "Bogotá", "Quito"],
+    })
+    res_w = analyze_dataset(Dataset(frame=df_ws, file_name="ws.csv", source_type="csv", sheet=None))
+    plan_w = suggest_plan_from_result(res_w, df_ws)
+    assert "normalize_whitespace" in plan_w["operations"]
+    assert "normalize_columns" not in plan_w["operations"]
+    ws_rec = next(r for r in plan_w["recommendations"] if r["rule_id"] == "normalize_whitespace")
+    assert "2 celdas" in ws_rec["evidence"]
+    assert "nombre_cliente" in ws_rec["columns"]
+    assert any("···" in s for s in ws_rec["samples"])
+
+    # Explanations must be distinct and scoped to each dataset
+    assert plan_h["plan_summary"] != plan_w["plan_summary"]
+    assert "clientes.csv" in plan_h["plan_summary"]
+    assert "ws.csv" in plan_w["plan_summary"]
+
+
+def test_strict_dates_booleans_audit_exclusion_and_download() -> None:
+    import api_server
+    from dqt.cleaning import _norm_diff_str, _parse_strict_date
+
+    # Strict date rejects invalid months/days instead of swapping
+    for bad in ("2024-13-01", "31/02/2024"):
+        try:
+            _parse_strict_date(bad, dayfirst=True)
+            raise AssertionError(f"Should have rejected {bad}")
+        except ValueError:
+            pass
+    assert _parse_strict_date("15/03/2024", dayfirst=True) == "2024-03-15"
+
+    # 3200 -> 3200.0 noise suppressed in diff
+    assert _norm_diff_str(3200) == _norm_diff_str(3200.0) == "3200"
+
+    # Mixed boolean column suggested as boolean (flag), excluded from standardize_case
+    df = pd.DataFrame({
+        "Emp ID": ["E01", "E02", "E03", "E04", "E05", "E06"],
+        "Activo?": ["Sí", "No", "true", "false", "no", "quizas"],
+        "Correo": ["a@x.com", "b@x.com", "", "", "e@x.com", "f@x.com"],
+        "Fecha Ingreso": ["2024-01-10", "2024-13-01", "15/03/2024", "31/02/2024", "2024-05-01", "2024-06-01"],
+    })
+    res = analyze_dataset(Dataset(frame=df, file_name="rrhh_test.xlsx", source_type="xlsx", sheet=None))
+    plan = suggest_plan_from_result(res, df)
+    bool_rules = [r for r in plan["convert_rules"] if r["column"] == "Activo?"]
+    assert bool_rules and bool_rules[0]["target_type"] == "boolean"
+    assert "Activo?" not in plan["case_columns"]
+
+    # Audit columns normalized with headers so post-diagnosis drops them properly
+    after, stats = run_plan_on_copy(df, {
+        **plan,
+        "convert_rules": [
+            {"column": "Activo?", "target_type": "boolean", "dayfirst": False, "on_error": "flag"},
+            {"column": "Fecha Ingreso", "target_type": "datetime", "dayfirst": True, "on_error": "flag"},
+        ],
+        "flag_key_subsets": [["Correo"]],
+    })
+    for col in stats["columns_added"]:
+        assert col in after.columns, f"Audit column {col} missing from after.columns"
+
+    # NaN == NaN must NOT be flagged as duplicate key collision
+    dup_flag_col = [c for c in stats["columns_added"] if c.startswith("flag_dup_")][0]
+    assert not bool(after[dup_flag_col].any())
+
+    # Cleaned CSV download endpoint returns 200 with attachment header
+    api_server._STATE["frame"] = after
+    api_server._STATE["result"] = res
+    resp = api_server.export_cleaned_csv()
+    assert resp.status_code == 200
+    assert "attachment" in resp.headers.get("content-disposition", "")
+    assert "cleaned_rrhh_test.csv" in resp.headers.get("content-disposition", "")
+    assert len(resp.body) > 0
+
+
+def test_csv_rfc4180_quoting_with_commas() -> None:
+    import csv
+    import io
+    import api_server
+
+    df = pd.DataFrame({
+        "employee_id": ["EMP-001", "EMP-002", "EMP-003"],
+        "salary_raw": ["$2,100,000", "1.500,50", "1850000"],
+        "department": ["TI", "Operaciones", "Finanzas"],
+    })
+    res = analyze_dataset(Dataset(frame=df, file_name="empleados.xlsx", source_type="xlsx", sheet=None))
+    api_server._STATE["frame"] = df
+    api_server._STATE["result"] = res
+    resp = api_server.export_cleaned_csv()
+    assert resp.status_code == 200
+    text = resp.body.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text)))
+    assert len(rows) == 4  # header + 3 rows
+    for row in rows:
+        assert len(row) == 3, f"Broken CSV row: {row}"
+    assert rows[1][1] == "$2,100,000"
+    assert rows[2][1] == "1.500,50"
+
+
+# ---------------------------------------------------------------------------
+# DataMopa regression tests: dual-path header detection, declarative rules,
+# dedup by normalized key and quarantine isolation.
+# ---------------------------------------------------------------------------
+
+import pytest
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+_XLSX_RRHH = _FIXTURES / "datamopa_test_rrhh_sucia.xlsx"
+_XLSX_VENTAS = _FIXTURES / "datamopa_test_ventas_sucia.xlsx"
+_CSV_RRHH = _FIXTURES / "cleaned_datamopa_test_rrhh_sucia.csv"
+_CSV_VENTAS = _FIXTURES / "cleaned_datamopa_test_ventas_sucia.csv"
+
+
+_MISSING_REPRS = ("", "nan", "<NA>", "None", "none", "nat")
+
+
+def _norm_cells(frame):
+    """Normalize a frame to a comparable string grid: missing values as ''.
+
+    Uses ``astype(object)`` + ``where(notna)`` instead of ``fillna("").astype(str)``
+    to avoid Pandas4Warning (str fill on float dtype) and to treat NaN/None/NaT
+    identically on both sides of the dry-run vs .py comparison.
+    """
+
+    def _norm(v):
+        if v is None:
+            return ""
+        try:
+            if pd.isna(v):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        s = str(v)
+        return "" if s.lower() in _MISSING_REPRS else s
+
+    return [
+        tuple(_norm(v) for v in row)
+        for row in frame.astype(object).itertuples(index=False, name=None)
+    ]
+
+
+def _frames_equal_after_norm(script_df, dry_df):
+    """True when both frames have identical columns, shape and normalized cells."""
+    if list(script_df.columns) != list(dry_df.columns):
+        return False
+    if script_df.shape != dry_df.shape:
+        return False
+    return _norm_cells(script_df) == _norm_cells(dry_df)
+
+
+def _run_generated_script(plan, input_path, tmp_path, tag):
+    """Execute generate_python_script() end-to-end; return (exit, out_csv, quarantine_csv)."""
+    import subprocess
+    import sys
+
+    py_file = Path(tmp_path) / f"{tag}_pipe.py"
+    out_csv = Path(tmp_path) / f"{tag}_clean.csv"
+    py_file.write_text(generate_python_script(plan, input_file=str(input_path)), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(py_file), str(input_path), str(out_csv)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    q_csv = Path(tmp_path) / f"{tag}_clean_quarantine.csv"
+    return proc, out_csv, q_csv
+
+
+@pytest.mark.parametrize(
+    "path,expected_cols,sheet,expect_rows",
+    [
+        (_XLSX_RRHH, ["employee_id", "full_name", "email", "salary_usd", "hire_date",
+                       "department", "status", "phone", "country"], "Employees_Raw", 12),
+        (_XLSX_VENTAS, ["order_id", "customer_email", "product_sku", "amount_clp",
+                         "discount_pct", "order_date", "channel", "order_status",
+                         "shipping_city"], "Orders_Raw", 10),
+    ],
+)
+def test_datamopa_xlsx_header_detection_no_banner_rows(path, expected_cols, sheet, expect_rows):
+    """Readers must skip banner/subtitle rows and detect the real header (row 4)."""
+    from dqt.ingestion import read_table
+
+    ds = read_table(str(path), file_name=path.name)
+    assert ds.sheet == sheet  # Audit_Notes ignored as the main sheet
+    assert list(ds.frame.columns) == expected_cols
+    # Banner/subtitle rows must be gone: header row is r04 -> data starts at r05
+    assert "DATAMOPA TEST" not in ds.frame.columns[0]
+    assert ds.frame.shape[1] == len(expected_cols)
+    assert ds.frame.shape[0] == expect_rows  # raw rows before dedup (dedup is cleaning)
+
+
+def test_datamopa_rrhh_header_not_in_data():
+    """The real header must not leak into data rows (former *raw_invalid pollution)."""
+    from dqt.ingestion import read_table
+
+    ds = read_table(str(_XLSX_RRHH), file_name=_XLSX_RRHH.name)
+    flat = ds.frame.astype(str).stack().unique().tolist()
+    for leaked in ("employee_id", "hire_date", "Salary_Usd", "phone"):
+        assert leaked not in flat
+
+
+def test_datamopa_dual_path_dedup_and_quarantine(tmp_path):
+    """Dry-run and generated script must agree on dedup counts and outputs."""
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import run_plan_on_copy, suggest_plan_from_result
+    from dqt.ingestion import read_table
+    from dqt.rules.declarative import plan_with_schema
+
+    for tag, path, id_col, dup_id, expect_rows in (
+        ("rrhh", _XLSX_RRHH, "employee_id", "EMP-003", 11),
+        ("ventas", _XLSX_VENTAS, "order_id", "ORD-1003", 9),
+    ):
+        ds = read_table(str(path), file_name=path.name)
+        # Raw duplicates must still be present before cleaning
+        assert (ds.frame[id_col] == dup_id).sum() == 2
+        res = analyze_dataset(ds)
+        plan = plan_with_schema(suggest_plan_from_result(res, ds.frame))
+        after, stats = run_plan_on_copy(ds.frame, plan)
+        assert stats.get("declarative_applied") is True
+        assert (after[id_col] == dup_id).sum() == 1
+        assert len(after) == expect_rows
+        assert len(stats.get("quarantine", [])) > 0
+
+        proc, out_csv, q_csv = _run_generated_script(plan, path, tmp_path, tag)
+        assert proc.returncode == 0, proc.stderr[-500:]
+        assert out_csv.exists()
+        assert q_csv.exists(), "quarantine file should exist when entries > 0"
+        script_df = pd.read_csv(out_csv, dtype=str, keep_default_na=False)
+        assert _frames_equal_after_norm(script_df, after), (
+            "dry-run y .py divergen: columnas/shape/celdas no coinciden"
+        )
+        assert (script_df[id_col] == dup_id).sum() == 1
+
+
+def test_datamopa_catalog_and_range_rules(tmp_path):
+    """Declarative schema: catalogs normalize tokens; ranges quarantine negatives."""
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import run_plan_on_copy, suggest_plan_from_result
+    from dqt.ingestion import read_table
+    from dqt.rules.declarative import plan_with_schema
+
+    ds = read_table(str(_XLSX_RRHH), file_name=_XLSX_RRHH.name)
+    res = analyze_dataset(ds)
+    plan = plan_with_schema(suggest_plan_from_result(res, ds.frame))
+    after, stats = run_plan_on_copy(ds.frame, plan)
+
+    # Catalog: country CL -> Chile, status ACTIVO -> Active, department eng -> Engineering
+    countries = {
+        c for (c,) in _norm_cells(after[["country"]]) if c
+    }
+    assert "Chile" in countries and "CL" not in countries
+    statuses = {str(v).strip().lower() for v in after["status"].dropna()}
+    assert "activo" in statuses or "active" in statuses
+    depts = {str(v).strip().lower() for v in after["department"].dropna()}
+    assert "eng" not in depts
+
+    # Range rule: salary_usd <= 0 must be quarantined (raw -1200)
+    neg = [q for q in stats.get("quarantine", []) if q["rule"] == "range:out" and "-1200" in q["value"]]
+    assert neg, "negative salary should be in quarantine"
+
+
+def test_datamopa_email_validator(tmp_path):
+    """Emails with @@ or missing TLD must be quarantined by the schema."""
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import run_plan_on_copy, suggest_plan_from_result
+    from dqt.ingestion import read_table
+    from dqt.rules.declarative import plan_with_schema
+
+    ds = read_table(str(_XLSX_RRHH), file_name=_XLSX_RRHH.name)
+    res = analyze_dataset(ds)
+    plan = plan_with_schema(suggest_plan_from_result(res, ds.frame))
+    after, stats = run_plan_on_copy(ds.frame, plan)
+    emails = [q for q in stats.get("quarantine", []) if q["rule"] == "format:email"]
+    assert emails, "invalid emails must be quarantined"
+    assert any("diego.rojas@@" in q["value"] for q in emails)
+    assert any("CARLOS.LOPEZ@empresa" in q["value"] for q in emails)
+
+
+def test_datamopa_missing_tokens_are_missing():
+    """N/A, NULL, Null must count as missing in the readers' and rules' view."""
+    from dqt.cleaning import _is_missing_value
+    from dqt.rules.declarative import is_missing_value
+
+    for token in ("N/A", "NA", "NULL", "Null", "NONE", "NAN", "TBD", "-"):
+        assert is_missing_value(token), f"{token!r} should be missing"
+    assert _is_missing_value("N/A") is True
+    assert _is_missing_value("-1200") is False  # negative number is not missing
+    assert _is_missing_value(0) is False
+
+
+def test_detect_header_row_adversarial_cases():
+    """Header detection must not mistake notes/prose for headers (bug P0.4.8)."""
+    from dqt.ingestion.layout import detect_header_row
+
+    cases = [
+        # (rows, expected_header_index, label)
+        ([[None, "nombre", None], [1, "Ana", 2]], 0, "sparse header in col 1"),
+        ([["Nota: valores en USD", None, None], [1, "x", 2], [3, "y", 4]], 1, "note with ':' in A1"),
+        ([["Valores en USD", None, None], [1, "x", 2]], 1, "short prose in A1"),
+        ([["Nota", None, None], [None, None, None], [1, "x", 2]], 2, "note separated by blank"),
+        ([["a", "b"], [1, 2], [3, 4], [None, None], ["c", "d"], [5, 6]], 0, "stacked tables, take first header"),
+        ([["id", None, None, None], [1, 2, 3, 4]], 0, "single named column in A1"),
+        ([[None, "Full Name", None], [1, "Ana", 2]], 0, "multi-word header in col 1"),
+        ([["Full Name", None, None], [1, "Ana", 2]], 1, "multi-word prose-like in A1 is not a header"),
+    ]
+    for rows, expected, label in cases:
+        assert detect_header_row(rows) == expected, label
+
+
+def test_dedup_normalize_casefold_vs_none():
+    """dedup.normalize: casefold collapses ORD-1002/ord-1002; none keeps both."""
+    import subprocess
+    import sys
+
+    import pandas as pd
+
+    from dqt.rules.declarative import apply_rules, load_rules_schema, rules_runtime_source
+
+    frame = pd.DataFrame(
+        {"order_id": ["ORD-1001", "ord-1002", "ORD-1002", "ORD-1003"], "v": [1, 2, 3, 4]}
+    )
+    for normalize, expect_rows in (("casefold", 3), ("none", 4)):
+        schema = load_rules_schema()
+        schema["rules"]["dedup"]["normalize"] = normalize
+        out, _q = apply_rules(frame, schema)
+        assert len(out) == expect_rows, f"{normalize}: {len(out)} != {expect_rows}"
+
+        # Embedded runtime must produce the same result as the imported one.
+        src = (
+            "import pandas as pd\n"
+            + rules_runtime_source()
+            + f"\nschema = {schema!r}\n"
+            'frame = pd.DataFrame({"order_id": ["ORD-1001", "ord-1002", "ORD-1002", "ORD-1003"], "v": [1,2,3,4]})\n'
+            "out, _q = apply_rules(frame, schema)\n"
+            "print(len(out))\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", src], capture_output=True, text=True, timeout=120
+        )
+        assert proc.returncode == 0, proc.stderr[-500:]
+        assert int(proc.stdout.strip()) == expect_rows, f"embedded {normalize} diverged"
+
+
+def test_numeric_conversion_locale_aware_dry_run_and_script() -> None:
+    """Multi-locale money values must parse in BOTH dry-run and generated script
+    (bug: pd.to_numeric(str.replace(',','.')) produced NaN for $4,800.00,
+    4.800,00, 12,350,50, 2.500,75 — columns were emptied into *_raw_invalid)."""
+
+    import json
+    import textwrap
+
+    df = pd.DataFrame({
+        "id": ["A1", "A2", "A3", "A4", "A5"],
+        "ltv_usd": ["$4,800.00", "4.800,00", "12,350,50", "2.500,75", "N/A"],
+        "v": [1, 2, 3, 4, 5],
+    })
+    plan = {
+        "convert_rules": [
+            {"column": "ltv_usd", "target_type": "numeric", "on_error": "flag"},
+        ],
+        "drop_duplicates": False,
+        "flag_key_subsets": [],
+        "missing_rules": [],
+        "declarative": {
+            "rules": {
+                "catalogs": {},
+                "formats": {"ltv_usd": {"type": "numeric"}},
+                "ranges": {},
+                "dedup": {"enabled": False, "key_columns": [], "keep": "first", "normalize": "casefold"},
+            }
+        },
+    }
+
+    # Dry-run
+    after, _stats = run_plan_on_copy(df, plan)
+    assert after["ltv_usd"].tolist()[:4] == [4800.0, 4800.0, 1235050.0, 2500.75], after["ltv_usd"].tolist()
+    # 'N/A' is missing → stays None, NOT flagged raw_invalid
+    assert "ltv_usd_raw_invalid" not in after.columns or after["ltv_usd_raw_invalid"].isna().all()
+
+    # Generated script — same numbers
+    with tempfile.TemporaryDirectory() as tmp:
+        in_csv = Path(tmp) / "money.csv"
+        out_csv = Path(tmp) / "money_clean.csv"
+        py_file = Path(tmp) / "pipe.py"
+        df.to_csv(in_csv, index=False)
+        py_file.write_text(generate_python_script(plan, input_file=str(in_csv)), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(py_file), str(in_csv), str(out_csv)],
+            capture_output=True, text=True, timeout=120, check=True,
+        )
+        res = pd.read_csv(out_csv)
+        got = [float(v) for v in res["ltv_usd"].tolist()[:4] if str(v) != "nan"]
+        assert got == [4800.0, 4800.0, 1235050.0, 2500.75], (got, proc.stdout, proc.stderr)
+
+
+def test_dedup_key_columns_schema_covers_new_benchmark_ids() -> None:
+    """dedup key_columns in schema.json must cover emp_id/sku/invoice_id/
+    shipment_id/lead_id (not only the old employee_id/order_id), so the
+    casefold duplicate collapses in all six DataMopa datasets."""
+
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    schema = load_rules_schema()
+    keys = set(schema["rules"]["dedup"]["key_columns"])
+    for k in ("emp_id", "order_id", "sku", "invoice_id", "shipment_id", "lead_id"):
+        assert k in keys, f"dedup key {k} missing from schema.json"
+
+    # end-to-end: emp_id EMP-003/emp-003 collapses (RRHH benchmark)
+    df = pd.DataFrame({
+        "emp_id": ["EMP-003", "emp-003", "EMP-004"],
+        "v": [1, 2, 3],
+    })
+    out, _q = apply_rules(df, schema)
+    assert len(out) == 2, out["emp_id"].tolist()
+
+
+def test_currency_catalog_and_new_ranges_in_schema() -> None:
+    """schema.json v1.1: currency catalog + ranges for gross_amount/ltv_usd/
+    weight_kg/qty/packages/amount_usd; negative gross_amount quarantined."""
+
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    schema = load_rules_schema()
+    catalogs = schema["rules"]["catalogs"]
+    assert "currency" in catalogs and "segment" in catalogs
+    for col in ("gross_amount", "ltv_usd", "weight_kg", "qty", "packages", "amount_usd"):
+        assert col in schema["rules"]["ranges"], col
+
+    df = pd.DataFrame({
+        "invoice_id": ["FAC-1", "FAC-2"],
+        "currency": ["Clp", "usd"],
+        "gross_amount": ["1,450,000", "-300.00"],
+    })
+    out, q = apply_rules(df, schema)
+    cur = out["currency"].tolist()
+    assert cur == ["CLP", "USD"], cur
+    assert any(str(e.get("rule")) == "range:out" and e.get("column") == "gross_amount" for e in q), q

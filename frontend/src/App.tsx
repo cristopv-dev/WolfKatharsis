@@ -1,0 +1,1047 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  History,
+  Info,
+  Loader2,
+  Search,
+  Share,
+  SlidersHorizontal,
+  Table2,
+  Upload,
+  Verified,
+  AlertTriangle,
+} from 'lucide-react'
+import CleaningPanel from './CleaningPanel'
+import type {
+  Finding,
+  HistoryRecord,
+  QualityResult,
+  Severity,
+} from './types'
+
+type Step = 'cargar' | 'diagnostico' | 'limpiar' | 'exportar' | 'ajustes'
+
+const SEV_META: Record<Severity, { label: string; dot: string; pill: string; text: string }> = {
+  high: {
+    label: 'Alta',
+    dot: 'bg-error',
+    pill: 'bg-error-container text-on-error-container',
+    text: 'text-error',
+  },
+  medium: {
+    label: 'Media',
+    dot: 'bg-warning',
+    pill: 'bg-warning-container text-on-warning-container',
+    text: 'text-warning',
+  },
+  low: {
+    label: 'Baja',
+    dot: 'bg-tertiary',
+    pill: 'bg-tertiary-container text-on-tertiary-container',
+    text: 'text-tertiary',
+  },
+  info: {
+    label: 'Info',
+    dot: 'bg-border-strong',
+    pill: 'bg-surface-high text-ink',
+    text: 'text-ink-muted',
+  },
+}
+
+const CAT_LABELS: Record<string, string> = {
+  missing: 'Faltantes',
+  missing_values: 'Faltantes',
+  duplicates: 'Duplicados',
+  data_type: 'Tipos de datos',
+  data_types: 'Tipos de datos',
+  consistency: 'Formato',
+  constant_column: 'Constantes',
+  constant: 'Constantes',
+}
+
+function catLabel(cat: string): string {
+  return CAT_LABELS[cat] ?? cat
+}
+
+export default function App() {
+  const [step, setStep] = useState<Step>('cargar')
+  const [result, setResult] = useState<QualityResult | null>(null)
+  const [history, setHistory] = useState<HistoryRecord[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Diagnóstico state
+  const [diagTab, setDiagTab] = useState<'findings' | 'profiling'>('findings')
+  const [sevFilter, setSevFilter] = useState<'all' | Severity>('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [reviewedIds, setReviewedIds] = useState<Record<string, boolean>>({})
+
+  // Upload ref
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const [cleanedApplied, setCleanedApplied] = useState<boolean>(false)
+
+  const refreshAux = async () => {
+    try {
+      const hRes = await fetch('/api/history')
+      if (hRes.ok) setHistory(await hRes.json())
+    } catch {
+      // Backend may still be warming up
+    }
+  }
+
+  useEffect(() => {
+    refreshAux()
+    fetch('/api/result')
+      .then((r) => r.json())
+      .then((d: QualityResult) => {
+        if (d.has_result) {
+          setResult(d)
+          setSelectedId(d.findings[0]?.id ?? null)
+          setStep('diagnostico')
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  const loadDemo = async (kind: 'dirty' | 'clean') => {
+    setLoading(true)
+    setError(null)
+    try {
+      const r = await fetch(`/api/demo/${kind}`, { method: 'POST' })
+      if (!r.ok) throw new Error((await r.json()).detail || 'Error al cargar demo')
+      const data: QualityResult = await r.json()
+      setResult(data)
+      setSelectedId(data.findings[0]?.id ?? null)
+      setReviewedIds({})
+      setStep('diagnostico')
+      refreshAux()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error inesperado')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const uploadFile = async (file: File) => {
+    setLoading(true)
+    setError(null)
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const r = await fetch('/api/analyze', { method: 'POST', body: form })
+      if (!r.ok) throw new Error((await r.json()).detail || 'Error al analizar archivo')
+      const data: QualityResult = await r.json()
+      setResult(data)
+      setSelectedId(data.findings[0]?.id ?? null)
+      setReviewedIds({})
+      setStep('diagnostico')
+      refreshAux()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error inesperado')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const counts = useMemo(() => {
+    const f = result?.findings ?? []
+    const high = f.filter((x) => x.severity === 'high').length
+    const medium = f.filter((x) => x.severity === 'medium').length
+    const low = f.filter((x) => x.severity === 'low').length
+    const info = f.filter((x) => x.severity === 'info').length
+    const uniqueRows = new Set<number>()
+    f.forEach((x) => x.row_indices.forEach((idx) => uniqueRows.add(idx)))
+    return { total: f.length, high, medium, low, info, affectedRows: uniqueRows.size }
+  }, [result])
+
+  const filteredFindings = useMemo(() => {
+    const f = result?.findings ?? []
+    if (sevFilter === 'all') return f
+    return f.filter((x) => x.severity === sevFilter)
+  }, [result, sevFilter])
+
+  const activeFinding: Finding | null = useMemo(() => {
+    if (!result) return null
+    return (
+      result.findings.find((f) => f.id === selectedId) ??
+      filteredFindings[0] ??
+      result.findings[0] ??
+      null
+    )
+  }, [result, selectedId, filteredFindings])
+
+  const categoryBars = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const f of result?.findings ?? []) {
+      const k = catLabel(f.category)
+      map[k] = (map[k] ?? 0) + 1
+    }
+    return Object.entries(map).sort((a, b) => b[1] - a[1])
+  }, [result])
+
+  const missingCols = useMemo(() => {
+    return (result?.column_profiles ?? [])
+      .filter((c) => c.missing_count > 0)
+      .sort((a, b) => b.missing_percent - a.missing_percent)
+  }, [result])
+
+  const sortedProfiles = useMemo(() => {
+    return [...(result?.column_profiles ?? [])].sort((a, b) => {
+      if (b.missing_percent !== a.missing_percent) return b.missing_percent - a.missing_percent
+      return a.name.localeCompare(b.name)
+    })
+  }, [result])
+
+  const downloadPythonScript = async () => {
+    try {
+      const sRes = await fetch('/api/clean/suggest', { method: 'POST' })
+      const plan = sRes.ok ? await sRes.json() : {}
+      const r = await fetch('/api/clean/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(plan),
+      })
+      const data = r.ok ? await r.json() : { script: '' }
+      const blob = new Blob([data.script], { type: 'text/x-python;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'dqt_pipeline.py'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setError('No se pudo generar el script Python.')
+    }
+  }
+
+  const navItems: { id: Step; label: string; icon: React.ReactNode }[] = [
+    { id: 'cargar', label: '1. Cargar datos', icon: <CheckCircle2 size={17} /> },
+    { id: 'diagnostico', label: '2. Diagnóstico', icon: <Search size={17} /> },
+    { id: 'limpiar', label: '3. Limpiar', icon: <SlidersHorizontal size={17} /> },
+    { id: 'exportar', label: '4. Exportar', icon: <Share size={17} /> },
+    { id: 'ajustes', label: 'Ajustes', icon: <Info size={17} /> },
+  ]
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-ink">
+      {/* Left Navigation Rail */}
+      <aside className="w-full lg:w-64 shrink-0 bg-rail border-b lg:border-b-0 lg:border-r border-border flex flex-col justify-between p-4 gap-6">
+        <div className="flex flex-col gap-6">
+          {/* Brand */}
+          <div className="flex items-start gap-3 pb-4 border-b border-border">
+            <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center shrink-0">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                <rect x="2.5" y="2.5" width="6" height="6" rx="1.5" fill="#FFFFFF" />
+                <rect x="11.5" y="2.5" width="6" height="6" rx="1.5" fill="#FFDBD0" />
+                <rect x="2.5" y="11.5" width="6" height="6" rx="1.5" fill="#FFDBD0" />
+                <rect x="11.5" y="11.5" width="6" height="6" rx="1.5" fill="#FFFFFF" />
+              </svg>
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="font-display font-bold text-[15px] leading-tight text-ink">
+                Data Quality Toolkit
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-ink-muted">v1.0.0</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[11px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                  Local-first
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Steps */}
+          <nav className="flex flex-col gap-1" aria-label="Flujo de análisis">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
+              Flujo de análisis
+            </p>
+            {navItems.map((item) => {
+              const active = step === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setStep(item.id)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-md text-sm font-semibold transition-colors duration-100 cursor-pointer ${
+                    active
+                      ? 'bg-surface border border-border text-primary'
+                      : 'border border-transparent text-ink-muted hover:bg-surface-mid hover:text-ink'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className={active ? 'text-primary' : item.id === 'cargar' && result ? 'text-secondary' : ''}>
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                  </span>
+                  {active && <span className="w-2 h-2 rounded-full bg-primary" />}
+                </button>
+              )
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom utilities */}
+        <div className="flex flex-col gap-2 pt-4 border-t border-border">
+          <details className="rounded-md border border-border bg-surface">
+            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-xs font-semibold text-ink list-none">
+              <span className="flex items-center gap-2">
+                <AlertTriangle size={14} className="text-ink-muted" />
+                Datos de prueba
+              </span>
+              <ChevronDown size={14} className="text-ink-muted" />
+            </summary>
+            <div className="px-3 pb-3 pt-2 border-t border-border flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => loadDemo('dirty')}
+                className="w-full py-1.5 px-2.5 text-xs font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
+              >
+                Cargar dataset sucio
+              </button>
+              <button
+                type="button"
+                onClick={() => loadDemo('clean')}
+                className="w-full py-1.5 px-2.5 text-xs font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
+              >
+                Cargar dataset limpio
+              </button>
+            </div>
+          </details>
+
+          <details className="rounded-md border border-border bg-surface">
+            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-xs font-semibold text-ink list-none">
+              <span className="flex items-center gap-2">
+                <History size={14} className="text-ink-muted" />
+                Historial reciente
+              </span>
+              <ChevronDown size={14} className="text-ink-muted" />
+            </summary>
+            <div className="px-3 pb-3 pt-2 border-t border-border text-xs text-ink-muted font-mono tabular-nums">
+              {history.length} análisis guardados · SQLite
+            </div>
+          </details>
+        </div>
+      </aside>
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Context Header */}
+        <header className="bg-surface border-b border-border px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            {result ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-ink-muted bg-surface-low border border-border px-2 py-0.5 rounded">
+                  {result.file_name}
+                </span>
+                <span className="text-xs text-ink-muted tabular-nums">
+                  {result.rows} filas × {result.columns} columnas · Sin telemetría
+                </span>
+              </div>
+            ) : (
+              <span className="font-mono text-xs text-ink-muted">
+                100% local · Sin telemetría · No destructivo
+              </span>
+            )}
+            <h1 className="font-display font-bold text-2xl tracking-tight text-ink">
+              {step === 'cargar' && '1. Cargar datos'}
+              {step === 'diagnostico' && '2. Diagnóstico de calidad'}
+              {step === 'limpiar' && '3. Limpiar y planificar'}
+              {step === 'exportar' && '4. Exportar reporte'}
+              {step === 'ajustes' && 'Ajustes'}
+            </h1>
+          </div>
+
+          {result && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-secondary-container border border-border text-on-secondary-container">
+                <Verified size={16} />
+                <span className="text-xs font-semibold">Quality Score</span>
+                <span className="font-display font-bold text-sm tabular-nums">
+                  {result.components.score.toFixed(1)}/100
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep('exportar')}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-surface border border-border text-sm font-semibold text-ink hover:bg-surface-low transition-colors cursor-pointer"
+              >
+                <Download size={15} className="text-primary" />
+                Exportar reporte
+              </button>
+              {step === 'limpiar' ? (
+                <button
+                  type="button"
+                  disabled={!cleanedApplied}
+                  onClick={() => setStep('exportar')}
+                  title={cleanedApplied ? 'Continuar al reporte' : 'Aplica una limpieza en copia primero'}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  Ir a 4. Exportar →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStep('limpiar')}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
+                >
+                  Configurar Limpieza →
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* Content Area */}
+        <main className="flex-1 p-6 max-w-[1320px] w-full flex flex-col gap-6">
+          {error && (
+            <div className="rounded-md border border-error bg-error-container text-on-error-container px-4 py-3 text-sm font-medium">
+              {error}
+            </div>
+          )}
+
+          {loading && (
+            <div className="rounded-md border border-border bg-surface px-4 py-3 flex items-center gap-2 text-sm text-ink-muted">
+              <Loader2 size={16} className="animate-spin text-primary" />
+              Analizando dataset localmente…
+            </div>
+          )}
+
+          {/* STEP 1: CARGAR DATOS */}
+          {step === 'cargar' && (
+            <div className="flex flex-col gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const f = e.dataTransfer.files?.[0]
+                    if (f) uploadFile(f)
+                  }}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="lg:col-span-8 bg-surface border-2 border-dashed border-border rounded-lg p-10 flex flex-col items-center justify-center text-center gap-3 cursor-pointer hover:bg-surface-low transition-colors"
+                >
+                  <div className="w-11 h-11 rounded-full bg-surface-low border border-border flex items-center justify-center text-primary">
+                    <Upload size={20} />
+                  </div>
+                  <div>
+                    <p className="font-display font-semibold text-base text-ink">
+                      Arrastra un archivo CSV o XLSX aquí
+                    </p>
+                    <p className="text-sm text-ink-muted mt-1">
+                      o haz clic para seleccionar desde tu equipo (máx. 50 MB)
+                    </p>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) uploadFile(f)
+                    }}
+                  />
+                </div>
+
+                <div className="lg:col-span-4 bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
+                  <div className="flex flex-col gap-2">
+                    <h2 className="font-display font-semibold text-base text-ink">
+                      Preprocesamiento reproducible
+                    </h2>
+                    <p className="text-sm text-ink-muted leading-relaxed">
+                      Audita, imputa y normaliza datasets localmente. Tu archivo nunca se modifica ni se envía a servidores externos.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-2.5 px-4 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
+                  >
+                    Seleccionar archivo
+                  </button>
+                </div>
+              </div>
+
+              {result && (
+                <div className="rounded-lg border border-border bg-success-container text-on-success-container px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm">
+                    Dataset listo: <strong className="font-mono">{result.file_name}</strong> ({result.rows} filas × {result.columns} columnas · Score {result.components.score.toFixed(1)}/100)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep('diagnostico')}
+                    className="text-sm font-semibold underline cursor-pointer"
+                  >
+                    Ir a 2. Diagnóstico →
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <h2 className="font-display font-semibold text-lg text-ink mb-3">
+                  Probar sin subir archivo
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div>
+                      <h3 className="font-display font-semibold text-base text-ink">
+                        Dataset sucio (ejemplo)
+                      </h3>
+                      <p className="text-sm text-ink-muted mt-1">
+                        Incluye faltantes, duplicados, fechas ambiguas, espacios y tipos inválidos.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadDemo('dirty')}
+                      className="self-start px-4 py-2 rounded-md border border-border bg-surface-low hover:bg-surface-mid text-sm font-semibold text-ink cursor-pointer"
+                    >
+                      Cargar dataset sucio
+                    </button>
+                  </div>
+                  <div className="bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
+                    <div>
+                      <h3 className="font-display font-semibold text-base text-ink">
+                        Dataset limpio (referencia)
+                      </h3>
+                      <p className="text-sm text-ink-muted mt-1">
+                        Sin incidencias detectadas; sirve como referencia de 100/100.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadDemo('clean')}
+                      className="self-start px-4 py-2 rounded-md border border-border bg-surface-low hover:bg-surface-mid text-sm font-semibold text-ink cursor-pointer"
+                    >
+                      Cargar dataset limpio
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: DIAGNÓSTICO */}
+          {step === 'diagnostico' && !result && (
+            <div className="bg-surface border border-dashed border-border rounded-lg p-10 text-center">
+              <p className="font-display font-semibold text-base text-ink">
+                Aún no hay un análisis activo
+              </p>
+              <p className="text-sm text-ink-muted mt-1 mb-4">
+                Carga un CSV/XLSX o prueba un dataset sintético para ver el diagnóstico.
+              </p>
+              <button
+                type="button"
+                onClick={() => loadDemo('dirty')}
+                className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover cursor-pointer"
+              >
+                Cargar dataset de ejemplo
+              </button>
+            </div>
+          )}
+
+          {step === 'diagnostico' && result && (
+            <>
+              {/* 5-KPI Strip */}
+              <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                {[
+                  { label: 'Total incidencias', value: counts.total, note: `${counts.total} en análisis completo`, color: 'text-ink', dot: 'bg-border-strong' },
+                  { label: 'Alta / Crítica', value: counts.high, note: 'Severidad alta del motor', color: 'text-error', dot: 'bg-error' },
+                  { label: 'Media', value: counts.medium, note: 'Requiere revisión', color: 'text-warning', dot: 'bg-warning' },
+                  { label: 'Baja', value: counts.low, note: 'Inconsistencias menores', color: 'text-tertiary', dot: 'bg-tertiary' },
+                  { label: 'Filas afectadas', value: counts.affectedRows, note: `de ${result.rows} filas totales`, color: 'text-ink', dot: 'bg-secondary' },
+                ].map((k) => (
+                  <article
+                    key={k.label}
+                    className="bg-surface border border-border rounded-lg p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                        {k.label}
+                      </span>
+                      <span className={`w-2.5 h-2.5 rounded-full ${k.dot}`} />
+                    </div>
+                    <div>
+                      <p className={`font-display font-bold text-3xl tabular-nums ${k.color}`}>
+                        {k.value}
+                      </p>
+                      <p className="text-xs text-ink-muted mt-0.5">{k.note}</p>
+                    </div>
+                  </article>
+                ))}
+              </section>
+
+              {/* Proportional Severity Bar */}
+              <section className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold text-base text-ink">
+                      Distribución por severidad
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      Proporción de los {counts.total} hallazgos detectados en el conjunto activo.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-error" />Alta ({counts.high})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-warning" />Media ({counts.medium})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-tertiary" />Baja ({counts.low})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-border-strong" />Info ({counts.info})</span>
+                  </div>
+                </div>
+                <div className="w-full h-3 rounded-full overflow-hidden flex gap-0.5 bg-surface-low">
+                  {counts.total > 0 && (
+                    <>
+                      <div className="bg-error h-full" style={{ width: `${(counts.high / counts.total) * 100}%` }} />
+                      <div className="bg-warning h-full" style={{ width: `${(counts.medium / counts.total) * 100}%` }} />
+                      <div className="bg-tertiary h-full" style={{ width: `${(counts.low / counts.total) * 100}%` }} />
+                      <div className="bg-border-strong h-full" style={{ width: `${(counts.info / counts.total) * 100}%` }} />
+                    </>
+                  )}
+                </div>
+              </section>
+
+              {/* 2-Column Charts */}
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <article className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="font-display font-semibold text-base text-ink">
+                        Incidencias por categoría
+                      </h2>
+                      <p className="text-xs text-ink-muted">Agrupación de reglas disparadas</p>
+                    </div>
+                    <span className="font-mono text-xs text-ink-muted">n = {counts.total}</span>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    {categoryBars.length === 0 ? (
+                      <p className="text-sm text-ink-muted">Sin incidencias detectadas.</p>
+                    ) : (
+                      categoryBars.map(([label, val]) => {
+                        const max = categoryBars[0][1] || 1
+                        return (
+                          <div key={label} className="grid grid-cols-12 items-center gap-3">
+                            <span className="col-span-4 text-xs text-ink truncate">{label}</span>
+                            <div className="col-span-7 h-2.5 rounded-full bg-surface-low overflow-hidden">
+                              <div className="h-full rounded-full bg-primary" style={{ width: `${(val / max) * 100}%` }} />
+                            </div>
+                            <span className="col-span-1 font-mono text-xs text-right tabular-nums">{val}</span>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </article>
+
+                <article className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="font-display font-semibold text-base text-ink">
+                        Valores faltantes por columna
+                      </h2>
+                      <p className="text-xs text-ink-muted">Porcentaje de celdas nulas sobre {result.rows} registros</p>
+                    </div>
+                    <span className="font-mono text-xs text-ink-muted">
+                      {missingCols.length} / {result.columns} cols
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    {missingCols.length === 0 ? (
+                      <p className="text-sm text-ink-muted">Todas las columnas tienen 0% de valores faltantes.</p>
+                    ) : (
+                      missingCols.slice(0, 6).map((c) => (
+                        <div key={c.name} className="flex flex-col gap-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="font-mono text-ink">{c.name}</span>
+                            <span className="font-mono text-ink-muted tabular-nums">
+                              {c.missing_count} celdas · {c.missing_percent.toFixed(2)}%
+                            </span>
+                          </div>
+                          <div className="w-full h-2.5 rounded-full bg-surface-low overflow-hidden">
+                            <div className="h-full rounded-full bg-secondary" style={{ width: `${Math.min(c.missing_percent, 100)}%` }} />
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </article>
+              </section>
+
+              {/* Tabs + Master-Detail */}
+              <section className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
+                  <div className="flex items-center gap-6">
+                    <button
+                      type="button"
+                      onClick={() => setDiagTab('findings')}
+                      className={`pb-3 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                        diagTab === 'findings'
+                          ? 'border-primary text-primary'
+                          : 'border-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Incidencias ({counts.total})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiagTab('profiling')}
+                      className={`pb-3 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                        diagTab === 'profiling'
+                          ? 'border-primary text-primary'
+                          : 'border-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Perfilado de columnas ({result.columns})
+                    </button>
+                  </div>
+
+                  {diagTab === 'findings' && (
+                    <div className="flex flex-wrap items-center gap-2 pb-2">
+                      {(
+                        [
+                          ['all', `Todas (${counts.total})`],
+                          ['high', `Alta (${counts.high})`],
+                          ['medium', `Media (${counts.medium})`],
+                          ['low', `Baja (${counts.low})`],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setSevFilter(val)}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                            sevFilter === val
+                              ? 'bg-primary text-white'
+                              : 'bg-surface border border-border text-ink-muted hover:bg-surface-low'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {diagTab === 'findings' ? (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                    {/* Table (7 cols) */}
+                    <div className="xl:col-span-7 bg-surface border border-border rounded-lg overflow-hidden overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                          <tr>
+                            <th className="px-4 py-3">Código</th>
+                            <th className="px-4 py-3">Severidad</th>
+                            <th className="px-4 py-3">Regla</th>
+                            <th className="px-4 py-3">Columna</th>
+                            <th className="px-4 py-3 text-right">Filas</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border text-sm">
+                          {filteredFindings.map((f) => {
+                            const meta = SEV_META[f.severity] ?? SEV_META.info
+                            const selected = activeFinding?.id === f.id
+                            return (
+                              <tr
+                                key={f.id}
+                                onClick={() => setSelectedId(f.id)}
+                                className={`cursor-pointer transition-colors duration-100 ${
+                                  selected ? 'bg-surface-mid' : 'hover:bg-surface-low'
+                                }`}
+                              >
+                                <td className="px-4 py-3 font-mono text-xs text-primary">
+                                  {f.id.slice(0, 12)}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.pill}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
+                                    {meta.label}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-ink">{f.rule}</td>
+                                <td className="px-4 py-3 font-mono text-xs text-ink">{f.column}</td>
+                                <td className="px-4 py-3 font-mono text-xs text-right tabular-nums">
+                                  {f.affected_count}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Inspector (5 cols) */}
+                    {activeFinding && (
+                      <aside className="xl:col-span-5 bg-surface border border-border rounded-lg p-5 flex flex-col gap-4">
+                        <div className="flex flex-col gap-2 pb-3 border-b border-border">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs text-primary">{activeFinding.id}</span>
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${SEV_META[activeFinding.severity].pill}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${SEV_META[activeFinding.severity].dot}`} />
+                              {SEV_META[activeFinding.severity].label}
+                            </span>
+                          </div>
+                          <h3 className="font-display font-semibold text-lg text-ink leading-snug">
+                            {activeFinding.rule} en {activeFinding.column}
+                          </h3>
+                        </div>
+
+                        <div>
+                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                            Por qué puede afectar la calidad
+                          </h4>
+                          <p className="text-sm text-ink leading-relaxed">
+                            {activeFinding.explanation || activeFinding.description}
+                          </p>
+                        </div>
+
+                        <div>
+                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                            Recomendación
+                          </h4>
+                          <p className="text-sm text-ink leading-relaxed">
+                            {activeFinding.recommendation}
+                          </p>
+                        </div>
+
+                        <details className="rounded-md border border-border bg-surface-low">
+                          <summary className="px-3 py-2 text-xs font-semibold text-ink cursor-pointer">
+                            Información técnica y filas afectadas
+                          </summary>
+                          <div className="px-3 pb-3 pt-2 border-t border-border font-mono text-xs text-ink-muted space-y-1">
+                            <div>code={activeFinding.code}</div>
+                            <div>
+                              filas={activeFinding.row_indices.length ? `[${activeFinding.row_indices.slice(0, 20).join(', ')}]` : 'N/A'}
+                            </div>
+                          </div>
+                        </details>
+
+                        <div className="rounded-md bg-warning-container text-on-warning-container p-3 flex items-start gap-2 text-xs">
+                          <Info size={15} className="shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Revisada ≠ corregida.</strong> Marcar una incidencia registra validación analítica; no modifica el archivo original.
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-3 border-t border-border">
+                          <span className="text-xs text-ink-muted">
+                            Estado: {reviewedIds[activeFinding.id] ? 'Revisada' : 'Pendiente'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReviewedIds((prev) => ({
+                                ...prev,
+                                [activeFinding.id]: !prev[activeFinding.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-low text-xs font-semibold text-ink cursor-pointer"
+                          >
+                            <CheckCircle2 size={14} className="text-secondary" />
+                            {reviewedIds[activeFinding.id] ? 'Quitar revisión' : 'Marcar como revisada'}
+                          </button>
+                        </div>
+                      </aside>
+                    )}
+                  </div>
+                ) : (
+                  <div className="bg-surface border border-border rounded-lg overflow-hidden overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                        <tr>
+                          <th className="px-4 py-3">Columna</th>
+                          <th className="px-4 py-3">Estado</th>
+                          <th className="px-4 py-3">Tipo</th>
+                          <th className="px-4 py-3 text-right">Registros</th>
+                          <th className="px-4 py-3 text-right">Faltantes</th>
+                          <th className="px-4 py-3 text-right">% Faltantes</th>
+                          <th className="px-4 py-3 text-right">Únicos</th>
+                          <th className="px-4 py-3">Mínimo</th>
+                          <th className="px-4 py-3">Máximo</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border text-sm">
+                        {sortedProfiles.map((c) => {
+                          const hasNulls = c.missing_count > 0
+                          return (
+                            <tr key={c.name} className="hover:bg-surface-low">
+                              <td className="px-4 py-2.5 font-mono text-xs">{c.name}</td>
+                              <td className="px-4 py-2.5">
+                                {hasNulls ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warning-container text-on-warning-container tabular-nums">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-warning" />
+                                    Nulos ({c.missing_percent.toFixed(1)}%)
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-container text-on-success-container">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                                    Válido
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-xs">{c.inferred_type}</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.row_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.missing_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.missing_percent.toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.unique_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{c.min_value ?? '—'}</td>
+                              <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{c.max_value ?? '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {/* STEP 3: LIMPIAR */}
+          {step === 'limpiar' && (
+            <CleaningPanel
+              result={result}
+              cleanedApplied={cleanedApplied}
+              onApplied={(newRes) => {
+                setResult(newRes)
+                setSelectedId(newRes.findings[0]?.id ?? null)
+                setCleanedApplied(true)
+              }}
+              onGoExport={() => setStep('exportar')}
+            />
+          )}
+
+          {/* STEP 4: EXPORTAR */}
+          {step === 'exportar' && (
+            <div className="bg-surface border border-border rounded-lg p-6 flex flex-col gap-5">
+              <div>
+                <h2 className="font-display font-semibold text-lg text-ink">
+                  Exportar reporte y código reproducible
+                </h2>
+                <p className="text-sm text-ink-muted mt-1">
+                  Los reportes de metadatos (HTML/Excel) nunca incluyen valores de celdas originales; la descarga de CSV limpio sí exporta los registros transformados.
+                </p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-low p-4 text-xs text-ink-muted">
+                <strong className="text-ink">Fórmula del Quality Score:</strong>{' '}
+                <code className="font-mono text-ink">Q = 100 × (1 − 0.25N − 0.30D − 0.35T − 0.10C)</code>
+                {' '}— donde <strong>N</strong> es proporción de celdas faltantes (25%), <strong>D</strong> filas duplicadas extra (30%), <strong>T</strong> tipos inválidos (35%) y <strong>C</strong> inconsistencias de formato (10%).
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href={result ? '/api/export/cleaned' : undefined}
+                  download
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-md text-sm font-semibold ${
+                    result
+                      ? 'bg-secondary text-white hover:opacity-90'
+                      : 'bg-surface-mid text-ink-muted pointer-events-none'
+                  }`}
+                >
+                  <Download size={16} />
+                  Descargar CSV limpio
+                </a>
+                <a
+                  href={result ? '/api/export/html' : undefined}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-md text-sm font-semibold ${
+                    result
+                      ? 'bg-primary text-white hover:bg-primary-hover'
+                      : 'bg-surface-mid text-ink-muted pointer-events-none'
+                  }`}
+                >
+                  <Download size={16} />
+                  Descargar reporte HTML
+                </a>
+                <a
+                  href={result ? '/api/export/excel' : undefined}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-md border border-border text-sm font-semibold ${
+                    result
+                      ? 'bg-surface text-ink hover:bg-surface-low'
+                      : 'bg-surface-mid text-ink-muted pointer-events-none'
+                  }`}
+                >
+                  <Table2 size={16} className="text-secondary" />
+                  Descargar reporte Excel (.xlsx)
+                </a>
+                <button
+                  type="button"
+                  onClick={downloadPythonScript}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md border border-border bg-surface text-ink hover:bg-surface-low text-sm font-semibold cursor-pointer"
+                >
+                  <Download size={16} className="text-primary" />
+                  Exportar Script Python (.py)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* AJUSTES */}
+          {step === 'ajustes' && (
+            <div className="flex flex-col gap-6">
+              <div className="bg-surface border border-border rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display font-semibold text-base text-ink">
+                    Estado del motor local
+                  </h2>
+                  <p className="text-sm text-ink-muted mt-0.5">
+                    Límites activos: 50 MB / 1M filas · Retención: 90 días · Sin telemetría.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container text-xs font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                  Local · SQLite
+                </span>
+              </div>
+
+              <div className="bg-surface border border-border rounded-lg overflow-hidden">
+                <div className="px-5 py-4 border-b border-border">
+                  <h2 className="font-display font-semibold text-base text-ink">
+                    Historial de análisis ({history.length})
+                  </h2>
+                </div>
+                {history.length === 0 ? (
+                  <p className="p-5 text-sm text-ink-muted">Aún no hay análisis guardados.</p>
+                ) : (
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                      <tr>
+                        <th className="px-4 py-3">Fecha</th>
+                        <th className="px-4 py-3">Archivo</th>
+                        <th className="px-4 py-3 text-right">Filas × Cols</th>
+                        <th className="px-4 py-3 text-right">Score</th>
+                        <th className="px-4 py-3 text-right">Incidencias</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-sm">
+                      {history.map((h) => (
+                        <tr key={h.id} className="hover:bg-surface-low">
+                          <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
+                            {h.analyzed_at.replace('T', ' ').slice(0, 19)}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs">{h.file_name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                            {h.rows} × {h.columns}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                            {h.score.toFixed(1)}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                            {h.issues_count}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}

@@ -103,11 +103,16 @@ class DataTypeValidationRule(Rule):
     category = "data_type"
     severity = Severity.HIGH
 
-    def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
+    def check(
+        self,
+        frame: pd.DataFrame,
+        *,
+        missing_mask_df: pd.DataFrame | None = None,
+    ) -> list[RuleFinding]:
         if frame.empty or frame.shape[1] == 0:
             return []
 
-        mask = missing_mask(frame)
+        mask = missing_mask(frame) if missing_mask_df is None else missing_mask_df
         findings: list[RuleFinding] = []
 
         for column in frame.columns:
@@ -116,6 +121,13 @@ class DataTypeValidationRule(Rule):
                 continue
 
             values = frame[column]
+            if (
+                pd.api.types.is_numeric_dtype(values.dtype)
+                or pd.api.types.is_bool_dtype(values.dtype)
+                or pd.api.types.is_datetime64_any_dtype(values.dtype)
+            ):
+                continue
+
             non_missing = values[valid]
             inferred = infer_type(values, mask[column])
             numeric_flags = values.map(is_numeric_value)

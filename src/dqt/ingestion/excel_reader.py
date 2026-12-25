@@ -1,4 +1,4 @@
-"""Excel (.xlsx) ingestion with sheet selection."""
+"""Excel (.xlsx) ingestion with sheet selection and header detection."""
 
 from __future__ import annotations
 
@@ -18,8 +18,9 @@ from ..errors import (
     SheetNotFoundError,
 )
 from ..models import Dataset, ExcelStructure
+from .layout import detect_header_row, select_main_sheet
 from .names import normalize_columns
-from .structure import inspect_excel_structure
+from .structure import inspect_excel_sheet
 
 
 def _read_raw(source: str | Path | bytes, *, max_file_bytes: int) -> bytes:
@@ -44,9 +45,9 @@ def _read_raw(source: str | Path | bytes, *, max_file_bytes: int) -> bytes:
     return raw
 
 
-def _open_workbook(raw: bytes):
+def _open_workbook(raw: bytes, *, read_only: bool = True):
     try:
-        return load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        return load_workbook(io.BytesIO(raw), read_only=read_only, data_only=True)
     except (InvalidFileException, KeyError, OSError, zipfile.BadZipFile) as exc:
         raise ReadFileError(f"No se pudo abrir el archivo Excel: {exc}") from exc
     except Exception as exc:
@@ -81,13 +82,14 @@ def read_excel(
     """Read one Excel sheet into memory without modifying the source."""
 
     raw = _read_raw(source, max_file_bytes=max_file_bytes)
-    workbook = _open_workbook(raw)
+    workbook = _open_workbook(raw, read_only=False)
     try:
         if not workbook.worksheets:
             raise EmptyDatasetError("El archivo Excel no contiene hojas.")
 
+        sheet_titles = [worksheet.title for worksheet in workbook.worksheets]
         if sheet_name is None:
-            sheet = workbook.worksheets[0]
+            chosen = select_main_sheet(sheet_titles)
         else:
             matches = [
                 worksheet
@@ -101,14 +103,17 @@ def read_excel(
                     if worksheet.title.casefold() == sheet_name.casefold()
                 ]
             if not matches:
-                available = ", ".join(worksheet.title for worksheet in workbook.worksheets)
+                available = ", ".join(sheet_titles)
                 raise SheetNotFoundError(
                     f"La hoja «{sheet_name}» no existe. Hojas disponibles: {available}."
                 )
-            sheet = matches[0]
+            chosen = matches[0].title
+        sheet = next(
+            ws for ws in workbook.worksheets if ws.title == chosen
+        )
 
         try:
-            structure = inspect_excel_structure(raw, sheet.title)
+            structure = inspect_excel_sheet(workbook, sheet)
         except Exception:
             structure = ExcelStructure(
                 sheet=sheet.title,
@@ -122,12 +127,18 @@ def read_excel(
             )
 
         try:
-            frame = pd.read_excel(
-                io.BytesIO(raw),
-                sheet_name=sheet.title,
-                header=0,
-                engine="openpyxl",
-            )
+            rows = list(sheet.iter_rows(values_only=True))
+            if not rows:
+                frame = pd.DataFrame()
+            else:
+                header_index = detect_header_row(rows)
+                header_cells = rows[header_index]
+                headers = [
+                    f"Column_{idx + 1}" if col is None else col
+                    for idx, col in enumerate(header_cells)
+                ]
+                data = rows[header_index + 1 :]
+                frame = pd.DataFrame(data, columns=headers)
         except Exception as exc:
             raise ReadFileError(f"No se pudo leer la hoja «{sheet.title}»: {exc}") from exc
     finally:

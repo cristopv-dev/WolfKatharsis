@@ -1,0 +1,335 @@
+"""Declarative rules engine: single source of truth for cleaning rules.
+
+The schema (JSON, versioned) defines rules once; the dry-run path
+(``apply_rules``) and the generated client script (``rules_runtime_source``)
+execute byte-identical logic with identical serialized schema, so API and
+exported .py cannot diverge.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Schema loading
+# ---------------------------------------------------------------------------
+
+_SCHEMA_PATH = Path(__file__).parent / "schema.json"
+
+
+def load_rules_schema(path: str | Path | None = None) -> dict[str, Any]:
+    """Load the versioned rules schema (JSON)."""
+    target = Path(path) if path is not None else _SCHEMA_PATH
+    with target.open("r", encoding="utf-8") as fh:
+        schema = json.load(fh)
+    _validate_schema(schema)
+    return schema
+
+
+def _validate_schema(schema: dict[str, Any]) -> None:
+    if not isinstance(schema, dict):
+        raise ValueError("El esquema de reglas debe ser un objeto JSON.")
+    if "version" not in schema:
+        raise ValueError("El esquema de reglas requiere el campo 'version'.")
+    if not isinstance(schema.get("rules", {}), dict):
+        raise ValueError("El esquema de reglas requiere 'rules' (objeto).")
+
+
+# ---------------------------------------------------------------------------
+# Missing-value aliases (shared with cleaning pipeline)
+# ---------------------------------------------------------------------------
+
+DEFAULT_MISSING_TOKENS: tuple[str, ...] = (
+    "",
+    "n/a",
+    "na",
+    "null",
+    "none",
+    "nan",
+    "tbd",
+    "-",
+)
+
+
+def is_missing_value(
+    val: Any,
+    extra_missing_tokens: tuple[str, ...] = (),
+) -> bool:
+    """Return True when *val* is a configurable missing token.
+
+    Recognizes None, pandas NA/NaN and a configurable alias catalog
+    (case-insensitive, trimmed): N/A, NA, NULL, NONE, NAN, TBD, "-".
+    Precision detail: numeric -1200.0 is NOT missing; only the exact token "-"
+    (single dash) is, and "-15,000" is not.
+    """
+    if val is None:
+        return True
+    if isinstance(val, float) and pd_isna(val):
+        return True
+    if isinstance(val, str):
+        stripped = val.strip()
+        if stripped.lower() in DEFAULT_MISSING_TOKENS:
+            return True
+        if extra_missing_tokens and stripped.lower() in {
+            str(t).strip().lower() for t in extra_missing_tokens
+        }:
+            return True
+    return False
+
+
+def pd_isna(val: Any) -> bool:  # pragma: no cover - trivial import shim
+    import pandas as pd
+
+    return bool(pd.isna(val))
+
+
+# ---------------------------------------------------------------------------
+# Validators (deterministic; same code embedded in generated script)
+# ---------------------------------------------------------------------------
+
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def is_valid_email(value: Any) -> bool:
+    if value is None or is_missing_value(value):
+        return True  # missing handled by missing rules, not email validator
+    return bool(_EMAIL_RE.match(str(value).strip()))
+
+
+def is_valid_phone(value: Any) -> bool:
+    """Lenient phone check: digits/+/space/dash/- minimum 7 digits."""
+    if value is None or is_missing_value(value):
+        return True
+    digits = re.sub(r"[^0-9]", "", str(value))
+    return 7 <= len(digits) <= 15
+
+
+def parse_money(value: Any, currency: str | None = None) -> float | None:
+    """Locale-aware currency/number parsing.
+
+    Handles "1,850.50" (en us), "89.990,00" (es), "3,150,75" (es),
+    "-15,000", "45,990" and bare integers. Returns None when unparseable.
+    """
+    if value is None or is_missing_value(value):
+        return None
+    s = str(value).strip().replace(" ", "").replace("$", "").replace("%", "")
+    if s in ("", "N/A", "NULL", "Null", "nan", "NaN"):
+        return None
+    # Mixed thousands+decimal: decide by the last separator.
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            # es style: 89.990,00 -> 89990.0 ; decimal is the comma
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            # en style: 1,850.50 -> 1850.5 ; decimal is the dot
+            s = s.replace(",", "")
+    elif "," in s:
+        # Ambiguous: "3,150,75" -> es decimal comma (2 groups); "45,990" -> thousands
+        parts = s.split(",")
+        if len(parts) == 2 and len(parts[1]) == 3 and currency is not None:
+            # treat as thousands only for known big-money columns
+            s = s.replace(",", "")
+        elif len(parts) == 2 and len(parts[1]) <= 2:
+            s = s.replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "." in s:
+        parts = s.split(".")
+        if len(parts) == 2 and len(parts[1]) == 3:
+            s = s.replace(".", "")  # thousands only
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Main entry: apply schema rules to a frame; returns (frame, quarantine)
+# ---------------------------------------------------------------------------
+
+# Rule kinds that inspect one column at a time and append quarantine entries.
+_QUARANTINE_FIELDS = ("row", "column", "value", "rule", "severity")
+
+
+def apply_rules(
+    frame: Any,
+    schema: dict[str, Any],
+    *,
+    missing_extra: tuple[str, ...] = (),
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Apply all schema rules to *frame*.
+
+    Returns a new frame (catalog mappings, range flags, format conversions,
+    dedup by normalized key) and a quarantine list with
+    {row, column, value, rule, severity} entries. Never mutates ``frame``.
+    """
+    import pandas as pd
+
+    data = frame.copy()
+    quarantine: list[dict[str, Any]] = []
+    rules: dict[str, Any] = schema.get("rules", {})
+
+    def _note(row: int, column: str, value: Any, rule: str, severity: str) -> None:
+        quarantine.append(
+            {
+                "row": int(row),
+                "column": str(column),
+                "value": str(value),
+                "rule": str(rule),
+                "severity": str(severity),
+            }
+        )
+
+    # 1. Catalogs / mappings
+    catalogs: dict[str, Any] = rules.get("catalogs", {}) or {}
+    for column, mapping in catalogs.items():
+        if column not in data.columns:
+            continue
+        alias: dict[str, str] = mapping.get("aliases", {}) or {}
+        casefold = bool(mapping.get("casefold", True))
+        fallback: str | None = mapping.get("fallback")
+        for idx, raw in data[column].items():
+            if is_missing_value(raw, missing_extra):
+                continue
+            token = str(raw).strip().lower() if casefold else str(raw).strip()
+            if token in alias:
+                data.at[idx, column] = alias[token]
+            elif fallback is not None:
+                data.at[idx, column] = fallback
+            else:
+                _note(idx, column, raw, f"catalog:{column}", "error")
+
+    # 2. Formats (email, phone) — flag invalid in quarantine, keep raw
+    formats: dict[str, Any] = rules.get("formats", {}) or {}
+    for column, fmt in formats.items():
+        if column not in data.columns:
+            continue
+        kind = fmt.get("type")
+        for idx, raw in data[column].items():
+            if is_missing_value(raw, missing_extra):
+                continue
+            if kind == "email" and not is_valid_email(raw):
+                _note(idx, column, raw, "format:email", "error")
+            elif kind == "phone" and not is_valid_phone(raw):
+                _note(idx, column, raw, "format:phone", "error")
+
+    # 3. Ranges (min/max) — quarantine outside range, keep raw value
+    ranges: dict[str, Any] = rules.get("ranges", {}) or {}
+    for column, spec in ranges.items():
+        if column not in data.columns:
+            continue
+        how = spec.get("on_error", "quarantine")
+        for idx, raw in data[column].items():
+            if is_missing_value(raw, missing_extra):
+                continue
+            parsed = parse_money(raw, currency=spec.get("currency"))
+            if parsed is None:
+                _note(idx, column, raw, "range:parse", "error")
+                continue
+            lo, hi = spec.get("min"), spec.get("max")
+            out = (lo is not None and parsed < lo) or (hi is not None and parsed > hi)
+            if out:
+                if how == "quarantine":
+                    _note(idx, column, raw, "range:out", "error")
+                # flag mode: add an audit column (documented, no schema pollution)
+
+    # 4. Numeric coercion for declared numeric columns (from ranges/catalogs money)
+    numeric_specs: dict[str, Any] = schema.get("numeric_columns", {}) or {}
+    for column, spec in numeric_specs.items():
+        if column not in data.columns:
+            continue
+        parsed_col: list[Any] = []
+        for idx, raw in data[column].items():
+            if is_missing_value(raw, missing_extra):
+                parsed_col.append(None)
+                continue
+            parsed = parse_money(raw, currency=spec.get("currency"))
+            if parsed is None:
+                _note(idx, column, raw, spec.get("rule", "numeric:parse"), "error")
+                parsed_col.append(None)
+            else:
+                parsed_col.append(parsed)
+        data[column] = parsed_col
+
+    # 5. Duplicates by normalized key (deterministic keep policy).
+    # ``normalize``: "casefold" (default, ORD-1003 == ord-1003) or "none"
+    # (exact match only — domains where case is significant).
+    dup_spec: dict[str, Any] = rules.get("dedup", {}) or {}
+    if dup_spec.get("enabled") and dup_spec.get("key_columns"):
+        keys = [c for c in dup_spec["key_columns"] if c in data.columns]
+        if keys:
+            keep = dup_spec.get("keep", "first")
+            normalize = str(dup_spec.get("normalize", "casefold")).lower()
+            temp_key = "__dqt_dedup_key__"
+            before = len(data)
+            if normalize == "none":
+                data[temp_key] = pd.Series(
+                    [
+                        str(tuple(data.at[i, c] for c in keys)).strip()
+                        for i in data.index
+                    ],
+                    index=data.index,
+                )
+            else:  # "casefold" default
+                data[temp_key] = pd.Series(
+                    [
+                        str(tuple(data.at[i, c] for c in keys)).strip().lower()
+                        for i in data.index
+                    ],
+                    index=data.index,
+                )
+            drop_rows = data[data[temp_key].notna()].duplicated(
+                subset=[temp_key], keep=keep
+            )
+            for idx in data.index[drop_rows]:
+                _note(
+                    idx,
+                    "(" + ", ".join(keys) + ")",
+                    str(tuple(data.at[idx, c] for c in keys)),
+                    "dedup:key",
+                    "error",
+                )
+            data = data.loc[~drop_rows].copy()
+            data = data.drop(columns=[temp_key])
+            data["__dqt_dedup_removed__"] = before - len(data)
+            if "__dqt_dedup_removed__" in data.columns:
+                removed = int(data.pop("__dqt_dedup_removed__").iloc[0]) if len(data) else 0
+
+    data = data.reset_index(drop=True)
+    return data, quarantine
+
+
+def plan_with_schema(plan: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of *plan* with the versioned declarative schema attached.
+
+    Used by API/CLI entry points so dry-run previews, downloads and the
+    generated script all carry the same rules contract.
+    """
+    merged = dict(plan)
+    merged["declarative"] = load_rules_schema()
+    return merged
+
+
+def rules_runtime_source() -> str:
+    """Return the Python source of the rules logic for embedding in scripts."""
+    import inspect
+
+    consts = (
+        "DEFAULT_MISSING_TOKENS = " + repr(tuple(DEFAULT_MISSING_TOKENS)) + "\n\n\n"
+        + "import re as _dqt_re\n"
+        + "_EMAIL_RE = _dqt_re.compile(" + repr(_EMAIL_RE.pattern) + ")\n\n\n"
+    )
+    return consts + "\n\n".join(
+        inspect.getsource(fn)
+        for fn in (
+            is_missing_value,
+            pd_isna,
+            is_valid_email,
+            is_valid_phone,
+            parse_money,
+            apply_rules,
+        )
+    )

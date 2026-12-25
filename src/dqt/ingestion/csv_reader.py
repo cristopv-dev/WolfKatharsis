@@ -1,4 +1,4 @@
-"""CSV ingestion with encoding and delimiter detection."""
+"""CSV ingestion with encoding, delimiter and header detection."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from ..errors import (
     ReadFileError,
 )
 from ..models import Dataset
+from .layout import detect_header_row
 from .names import normalize_columns
 
 ENCODINGS = ("utf-8-sig", "utf-8", "cp1252", "latin-1")
@@ -85,21 +86,38 @@ def read_csv(
     delimiter = _detect_delimiter(text)
 
     try:
-        frame = pd.read_csv(
+        raw_frame = pd.read_csv(
             io.StringIO(text),
             sep=delimiter,
             dtype=str,
             keep_default_na=False,
             na_values=[""],
             engine="c",
+            header=None,
         )
     except (pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
         raise ReadFileError(f"No se pudo interpretar el CSV: {exc}") from exc
     except Exception as exc:  # pragma: no cover - defensive catch for parser variants
         raise ReadFileError(f"No se pudo leer el CSV: {exc}") from exc
 
-    if frame.shape[1] == 0:
+    if raw_frame.shape[1] == 0:
         raise EmptyDatasetError("El CSV no tiene columnas.")
+
+    rows = raw_frame.astype(object).values.tolist()
+    header_index = detect_header_row(rows)
+    headers = [
+        f"Column_{idx + 1}"
+        if col is None
+        or (isinstance(col, float) and col != col)
+        or str(col).strip() == ""
+        else col
+        for idx, col in enumerate(rows[header_index])
+    ]
+    hex_padding = max(0, raw_frame.shape[1] - len(headers))
+    headers = headers + [f"Column_{raw_frame.shape[1] - hex_padding + i + 1}" for i in range(hex_padding)]
+    data = rows[header_index + 1 :]
+    frame = pd.DataFrame(data, columns=headers)
+
     if frame.shape[0] == 0:
         raise EmptyDatasetError("El CSV no contiene filas de datos.")
 

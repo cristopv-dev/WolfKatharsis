@@ -10,7 +10,7 @@ from ..config import ENGINE_VERSION, AnalysisConfig
 from ..errors import DataQualityError, EmptyDatasetError
 from ..ingestion import read_table
 from ..models import Dataset, QualityResult
-from ..profiling import build_data_diagnostics, profile_dataframe
+from ..profiling import build_data_diagnostics, missing_mask, profile_dataframe
 from ..profiling.details import build_column_details
 from ..quality import compute_quality_components
 from ..rules.engine import run_rules
@@ -35,11 +35,14 @@ def analyze_dataset(
             f"{config.max_rows:,}."
         )
 
-    profiles = profile_dataframe(frame)
-    outcome = run_rules(frame)
+    shared_mask = missing_mask(frame)
+    profiles = profile_dataframe(frame, mask=shared_mask)
+    outcome = run_rules(frame, missing_mask=shared_mask)
     components = compute_quality_components(frame, outcome)
     details = build_column_details(frame, profiles, outcome.findings)
-    diagnostics = build_data_diagnostics(frame, profiles, dataset.excel_structure)
+    diagnostics = build_data_diagnostics(
+        frame, profiles, dataset.excel_structure, mask=shared_mask
+    )
 
     return QualityResult(
         file_name=dataset.file_name,

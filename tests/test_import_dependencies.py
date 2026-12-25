@@ -97,6 +97,8 @@ def test_pyproject_separates_engine_and_app_dependencies() -> None:
     extras = project["optional-dependencies"]
     assert "pytest>=8,<10" in extras["dev"]
     assert "pyinstaller>=6,<7" in extras["build"]
+    assert "fastapi>=0.110,<1" in extras["web"]
+    assert "uvicorn>=0.30,<1" in extras["web"]
     # Streamlit/Altair were retired with the legacy UI (P0.4.2); no extra may
     # reintroduce them while the engine must stay free of optional UI deps.
     assert "app" not in extras

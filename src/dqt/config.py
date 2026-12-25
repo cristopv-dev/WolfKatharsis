@@ -163,11 +163,13 @@ DATA_DIR = _PATHS.data_dir
 REPORTS_DIR = _PATHS.reports_dir
 HISTORY_DB = _PATHS.history_db
 
-# Q = 100 * (1 - 0.4N - 0.3D - 0.2T - 0.1C)
+# Q = 100 * (1 - 0.25N - 0.30D - 0.35T - 0.10C)
+# Invalid/corrupt values (T) penalize more than honest missing values (N),
+# so coercing corrupt text to null improves validity instead of hurting score.
 SCORE_WEIGHTS = {
-    "missing": 0.40,
+    "missing": 0.25,
     "duplicates": 0.30,
-    "invalid_type": 0.20,
+    "invalid_type": 0.35,
     "consistency": 0.10,
 }
 

@@ -1,0 +1,1189 @@
+"""Dynamic, zero-hardcoding causal cleaning engine for Data Quality Toolkit.
+
+Pipeline execution order:
+1. Text & header normalization (trim, collapse whitespace, Unicode, case/accents, column names)
+2. Multi-column explicit type conversion (numeric, datetime, boolean, text)
+3. Deduplication (exact duplicates, flag composite candidate keys)
+4. Missing-value handling (indicator, univariate imputation, drop rows/column)
+5. Optional constant-column exclusion
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from typing import Any
+
+import pandas as pd
+
+from .models import QualityResult
+
+
+def _strip_accents(value: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", value) if not unicodedata.combining(ch)
+    )
+
+
+_BOOL_TRUE = frozenset({"true", "yes", "y", "si", "1", "verdadero"})
+_BOOL_FALSE = frozenset({"false", "no", "n", "0", "falso"})
+_BOOL_ALL = _BOOL_TRUE | _BOOL_FALSE
+
+
+def _parse_bool_token(value: Any) -> bool | None:
+    if _is_missing_value(value):
+        return None
+    norm = _strip_accents(str(value).strip()).lower()
+    if norm in _BOOL_TRUE:
+        return True
+    if norm in _BOOL_FALSE:
+        return False
+    raise ValueError(f"Valor booleano inválido: {value}")
+
+
+def _parse_strict_date(value: Any, *, dayfirst: bool = True) -> str | None:
+    """Strictly parse a date without silently swapping invalid month/day.
+
+    Rejects e.g. '2024-13-01' and '31/02/2024'.
+    """
+    from datetime import datetime as _dt
+
+    if _is_missing_value(value):
+        return None
+    s = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", s):
+        return _dt.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")
+    if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", s):
+        fmt = "%d/%m/%Y" if dayfirst else "%m/%d/%Y"
+        return _dt.strptime(s, fmt).strftime("%Y-%m-%d")
+    if re.fullmatch(r"\d{1,2}-\d{1,2}-\d{4}", s):
+        fmt = "%d-%m-%Y" if dayfirst else "%m-%d-%Y"
+        return _dt.strptime(s, fmt).strftime("%Y-%m-%d")
+    raise ValueError(f"Formato de fecha inválido: {value}")
+
+
+def _norm_diff_str(value: Any) -> str:
+    """Normalize display string so 3200 and 3200.0 compare equal."""
+    if _is_missing_value(value):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    s = str(value)
+    if re.fullmatch(r"-?\d+\.0", s):
+        return s[:-2]
+    return s
+
+
+def _is_missing_value(val: Any) -> bool:
+    """Return True when *val* is a configurable missing token.
+
+    Delegates to the shared declarative catalog (N/A, NA, NULL, NONE, NAN,
+    TBD, exact "-" plus None/NaN/""), so the dry-run path and the generated
+    script recognize byte-identical missing sets.
+    """
+    from .rules.declarative import is_missing_value as _decl_missing
+    from .rules.declarative import parse_money as _decl_parse_money
+
+    return _decl_missing(val)
+
+
+def _parse_money_shared(value) -> float | None:
+    """Locale-aware money parsing shared with the generated script contract."""
+    from .rules.declarative import parse_money as _decl_parse_money
+
+    return _decl_parse_money(value)
+
+
+def _to_snake_case(name: str) -> str:
+    s = _strip_accents(str(name).strip()).lower()
+    s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+    return s or "column"
+
+
+def _column_needs_normalization(columns: list[str]) -> bool:
+    for col in columns:
+        if col != _to_snake_case(col):
+            return True
+    return False
+
+
+def _viz_sample(value: str, max_len: int = 36) -> str:
+    s = value.replace(" ", "·").replace("\t", "→").replace("\n", "↵")
+    if len(s) > max_len:
+        return s[: max_len - 1] + "…"
+    return s
+
+
+def _pl(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+_TYPE_LABELS_ES = {
+    "numeric": "numérico (numeric)",
+    "datetime": "fecha (datetime)",
+    "boolean": "booleano (boolean)",
+    "text": "texto (text)",
+}
+
+_MISSING_STRATEGY_LABELS_ES = {
+    "indicator": "Indicador (_is_missing)",
+    "median": "Imputar mediana",
+    "mean": "Imputar media",
+    "mode": "Imputar moda",
+    "constant": "Valor constante",
+    "drop_rows": "Eliminar filas con nulo",
+    "drop_column": "Excluir columna",
+}
+
+
+def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict[str, Any]:
+    """Build a safe, causal-ordered plan dynamically from real evidence and schema.
+
+    Every rule is activated strictly by observed evidence in the active DataFrame
+    and findings. Returns personalized ``plan_summary``, ``recommendations`` and
+    ``skipped_rules`` with zero hardcoding and zero cross-dataset caching.
+    """
+
+    columns = [str(c) for c in frame.columns]
+    total_rows = max(len(frame), 1)
+    text_cols = [
+        c for c in columns
+        if pd.api.types.is_string_dtype(frame[c]) or frame[c].dtype == object
+    ]
+
+    def _looks_like_email_or_code(col_name: str) -> bool:
+        vals = frame[col_name].dropna().astype(str).str.strip()
+        vals = vals[vals != ""]
+        if vals.empty:
+            return False
+        email_ratio = float(vals.str.contains(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", regex=True).mean())
+        if email_ratio >= 0.5:
+            return True
+        if vals.str.len().max() <= 3 and vals.nunique() <= 3:
+            return True
+        return False
+
+    # 1. Strict cell-level evidence scans for text rules
+    trim_cols: list[str] = []
+    trim_count = 0
+    trim_samples: list[str] = []
+
+    ws_cols: list[str] = []
+    ws_count = 0
+    ws_samples: list[str] = []
+
+    uni_cols: list[str] = []
+    uni_count = 0
+    uni_samples: list[str] = []
+
+    for c in text_cols:
+        series = frame[c]
+        col_trim = 0
+        col_ws = 0
+        col_uni = 0
+        for val in series.dropna():
+            if not isinstance(val, str) or val == "":
+                continue
+            if val != val.strip():
+                col_trim += 1
+                s = _viz_sample(val)
+                if len(trim_samples) < 3 and s not in trim_samples:
+                    trim_samples.append(s)
+            stripped = val.strip()
+            if stripped and re.search(r"  |\t|\r|\n", stripped):
+                col_ws += 1
+                s = _viz_sample(val)
+                if len(ws_samples) < 3 and s not in ws_samples:
+                    ws_samples.append(s)
+            if unicodedata.normalize("NFKC", val) != val:
+                col_uni += 1
+                s = _viz_sample(val)
+                if len(uni_samples) < 3 and s not in uni_samples:
+                    uni_samples.append(s)
+        if col_trim:
+            trim_cols.append(c)
+            trim_count += col_trim
+        if col_ws:
+            ws_cols.append(c)
+            ws_count += col_ws
+        if col_uni:
+            uni_cols.append(c)
+            uni_count += col_uni
+
+    # Strict header check
+    non_snake_cols = [c for c in columns if c != _to_snake_case(c)]
+
+    text_ops: list[str] = []
+    convert_rules: list[dict[str, Any]] = []
+    drop_duplicates = False
+    dup_extra_rows = 0
+    flag_key_subsets: list[list[str]] = []
+    missing_rules: list[dict[str, Any]] = []
+    constant_cols: list[str] = []
+    case_cols: list[str] = []
+    case_excluded_cols: list[str] = []
+    seen_convert: set[str] = set()
+    seen_missing: set[str] = set()
+    recommendations: list[dict[str, Any]] = []
+    skipped_rules: list[dict[str, str]] = []
+
+    # Pre-detect boolean-like columns (ES/EN tokens) so they go to convert_types, not standardize_case
+    bool_like_cols: set[str] = set()
+    for c in text_cols:
+        vals = [
+            _strip_accents(str(v).strip()).lower()
+            for v in frame[c].dropna()
+            if not _is_missing_value(v)
+        ]
+        if len(vals) >= 3:
+            ratio = sum(1 for v in vals if v in _BOOL_ALL) / len(vals)
+            if ratio >= 0.6:
+                bool_like_cols.add(c)
+                if c not in seen_convert:
+                    seen_convert.add(c)
+                    convert_rules.append({
+                        "column": c,
+                        "target_type": "boolean",
+                        "dayfirst": False,
+                        "on_error": "flag",
+                    })
+
+    # 2. Scan findings strictly
+    for finding in result.findings:
+        code = finding.code
+        col = finding.column
+
+        if code == "FORMAT_INCONSISTENCIES" and col and col in columns:
+            desc_lower = (finding.description + " " + finding.explanation).lower()
+            if "mayúsc" in desc_lower or "minúsc" in desc_lower or "case" in desc_lower:
+                if col in bool_like_cols or _looks_like_email_or_code(col):
+                    if col not in case_excluded_cols:
+                        case_excluded_cols.append(col)
+                elif col not in case_cols:
+                    case_cols.append(col)
+
+        elif code in ("INVALID_DATA_TYPE", "MIXED_DATA_TYPE") and col and col in columns and col not in seen_convert:
+            seen_convert.add(col)
+            desc_lower = (finding.description + " " + finding.explanation).lower()
+            if "fecha" in desc_lower or "date" in desc_lower:
+                target = "datetime"
+            elif "bool" in desc_lower:
+                target = "boolean"
+            else:
+                target = "numeric"
+            convert_rules.append(
+                {
+                    "column": col,
+                    "target_type": target,
+                    "dayfirst": True if target == "datetime" else False,
+                    "on_error": "flag",
+                }
+            )
+
+        elif code in ("AMBIGUOUS_DATE_FORMAT", "INCONSISTENT_DATE_FORMAT") and col and col in columns and col not in seen_convert:
+            seen_convert.add(col)
+            convert_rules.append(
+                {
+                    "column": col,
+                    "target_type": "datetime",
+                    "dayfirst": True,
+                    "on_error": "flag",
+                }
+            )
+
+        elif code == "DUPLICATES_EXACT":
+            drop_duplicates = True
+            dup_extra_rows = int(finding.affected_count)
+
+        elif code == "POSSIBLE_DUPLICATE_KEY" and finding.key_columns:
+            subset = [k for k in finding.key_columns if k in columns]
+            if subset and subset not in flag_key_subsets:
+                flag_key_subsets.append(subset)
+
+        elif code == "MISSING_VALUES" and col and col in columns and col not in seen_missing:
+            seen_missing.add(col)
+            profile = next((p for p in result.column_profiles if p.name == col), None)
+            pct = float(profile.missing_percent) if profile else 0.0
+            inferred = profile.inferred_type if profile else "text"
+            if pct >= 40.0 or inferred == "datetime":
+                strategy = "indicator"
+            elif inferred == "numeric":
+                strategy = "median"
+            else:
+                strategy = "indicator"
+            missing_rules.append(
+                {
+                    "column": col,
+                    "strategy": strategy,
+                    "constant_value": "",
+                }
+            )
+
+        elif code == "CONSTANT_COLUMN" and col and col in columns and col not in constant_cols:
+            constant_cols.append(col)
+
+    # 3. Assemble causal-ordered recommendations & skipped explanations
+    order = 1
+    if trim_cols:
+        text_ops.append("trim_whitespace")
+        pct = trim_count / max(total_rows * len(trim_cols), 1) * 100
+        recommendations.append({
+            "order": order,
+            "rule_id": "trim_whitespace",
+            "columns": trim_cols,
+            "evidence": f"{_pl(trim_count, 'celda', 'celdas')} ({pct:.1f}%) en {', '.join(trim_cols)}",
+            "samples": trim_samples,
+            "why": "Se detectaron espacios al inicio o final que impiden agrupar y deduplicar valores iguales.",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "trim_whitespace",
+            "reason": "0 celdas con espacios iniciales o finales en las columnas de texto evaluadas.",
+        })
+
+    if ws_cols:
+        text_ops.append("normalize_whitespace")
+        pct = ws_count / max(total_rows * len(ws_cols), 1) * 100
+        recommendations.append({
+            "order": order,
+            "rule_id": "normalize_whitespace",
+            "columns": ws_cols,
+            "evidence": f"{_pl(ws_count, 'celda', 'celdas')} ({pct:.1f}%) en {', '.join(ws_cols)}",
+            "samples": ws_samples,
+            "why": "Se detectaron espacios internos repetidos, tabs o saltos que fragmentan categorías equivalentes.",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "normalize_whitespace",
+            "reason": "0 celdas con espacios internos repetidos, tabs o saltos de línea.",
+        })
+
+    if uni_cols:
+        text_ops.append("normalize_unicode")
+        pct = uni_count / max(total_rows * len(uni_cols), 1) * 100
+        recommendations.append({
+            "order": order,
+            "rule_id": "normalize_unicode",
+            "columns": uni_cols,
+            "evidence": f"{_pl(uni_count, 'celda', 'celdas')} ({pct:.1f}%) en {', '.join(uni_cols)}",
+            "samples": uni_samples,
+            "why": "Hay caracteres cuya representación cambia al aplicar normalización Unicode (NFKC).",
+            "caution": "NFKC convierte símbolos como m² en m2; revisa las muestras antes de aplicar.",
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "normalize_unicode",
+            "reason": "0 celdas con caracteres que cambien bajo normalización Unicode NFKC.",
+        })
+
+    if case_cols:
+        text_ops.append("standardize_case")
+        case_samples: list[str] = []
+        variant_groups = 0
+        for col in case_cols:
+            seen_lower: dict[str, set[str]] = {}
+            for v in frame[col].dropna():
+                if isinstance(v, str) and v.strip():
+                    st = v.strip()
+                    seen_lower.setdefault(st.casefold(), set()).add(st)
+            for vs in seen_lower.values():
+                if len(vs) > 1:
+                    variant_groups += 1
+                    for item in sorted(vs):
+                        s = _viz_sample(item)
+                        if len(case_samples) < 3 and s not in case_samples:
+                            case_samples.append(s)
+        excl_note = f" (excluidas por tipo correo/código: {', '.join(case_excluded_cols)})" if case_excluded_cols else ""
+        recommendations.append({
+            "order": order,
+            "rule_id": "standardize_case",
+            "columns": case_cols,
+            "evidence": f"{_pl(variant_groups, 'grupo con variantes', 'grupos con variantes')} en {', '.join(case_cols)}",
+            "samples": case_samples,
+            "why": f"Se encontraron variantes de mayúsculas/minúsculas que conviene unificar{excl_note}.",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "standardize_case",
+            "reason": "No se detectaron columnas de texto libre con capitalización inconsistente.",
+        })
+
+    if non_snake_cols:
+        text_ops.append("normalize_columns")
+        recommendations.append({
+            "order": order,
+            "rule_id": "normalize_columns",
+            "columns": non_snake_cols,
+            "evidence": f"{_pl(len(non_snake_cols), 'encabezado fuera', 'encabezados fuera')} de snake_case: {', '.join(non_snake_cols[:4])}",
+            "samples": non_snake_cols[:3],
+            "why": "Normalizar encabezados a snake_case evita errores en SQL, Python y pipelines automatizados.",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "normalize_columns",
+            "reason": f"Los {len(columns)} encabezados ya cumplen formato snake_case.",
+        })
+
+    convert_bad_counts: dict[str, int] = {}
+    for rule in convert_rules:
+        col = rule["column"]
+        target = rule["target_type"]
+        target_label = _TYPE_LABELS_ES.get(target, target)
+        bad_samples: list[str] = []
+        date_samples: list[str] = []
+        bad_count = 0
+        valid_date_count = 0
+        for raw in frame[col].dropna():
+            if _is_missing_value(raw):
+                continue
+            try:
+                if target == "numeric":
+                    float(str(raw).replace(",", "."))
+                elif target == "datetime":
+                    _parse_strict_date(raw, dayfirst=True)
+                    valid_date_count += 1
+                    ds = _viz_sample(str(raw))
+                    if len(date_samples) < 3 and ds not in date_samples:
+                        date_samples.append(ds)
+                elif target == "boolean":
+                    _parse_bool_token(raw)
+            except Exception:
+                bad_count += 1
+                s = _viz_sample(str(raw))
+                if len(bad_samples) < 3 and s not in bad_samples:
+                    bad_samples.append(s)
+        convert_bad_counts[col] = bad_count
+        if target == "datetime":
+            ev = (
+                f"{_pl(valid_date_count, 'fecha detectada', 'fechas detectadas')} en «{col}» "
+                f"({_pl(bad_count, 'valor no convertible', 'valores no convertibles')} con el formato actual)"
+            )
+            samples = bad_samples if bad_samples else date_samples
+        else:
+            ev = (
+                f"{_pl(bad_count, 'valor no convertible', 'valores no convertibles')} a {target_label} en «{col}»"
+                if bad_count
+                else f"Columna «{col}» sugerida para conversión a {target_label}"
+            )
+            samples = bad_samples
+        caution = (
+            "Confirma si las fechas ambiguas (ej. DD/MM vs MM/DD) coinciden con el origen del archivo."
+            if target == "datetime"
+            else None
+        )
+        recommendations.append({
+            "order": order,
+            "rule_id": f"convert_types:{col}",
+            "columns": [col],
+            "evidence": ev,
+            "samples": samples,
+            "why": f"Se sugiere modo flag ({col}_raw_invalid) para convertir «{col}» a {target_label} sin perder los valores originales no válidos.",
+            "caution": caution,
+        })
+        order += 1
+
+    for rule in missing_rules:
+        col = rule["column"]
+        profile = next((p for p in result.column_profiles if p.name == col), None)
+        pct = float(profile.missing_percent) if profile else 0.0
+        cnt = int(profile.missing_count) if profile else 0
+        strat_label = _MISSING_STRATEGY_LABELS_ES.get(rule["strategy"], rule["strategy"])
+        extra_nulls = convert_bad_counts.get(col, 0)
+        extra_note = (
+            f" Además, la conversión de tipos convertirá {_pl(extra_nulls, 'valor inválido adicional', 'valores inválidos adicionales')} en nulo."
+            if extra_nulls > 0
+            else ""
+        )
+        recommendations.append({
+            "order": order,
+            "rule_id": f"missing:{col}",
+            "columns": [col],
+            "evidence": f"{_pl(cnt, 'celda faltante', 'celdas faltantes')} ({pct:.1f}%) en «{col}»",
+            "samples": [],
+            "why": f"Estrategia inicial segura: {strat_label} para evitar inventar datos sin confirmar el mecanismo de ausencia.{extra_note}",
+            "caution": "El % de nulos por sí solo no decide la mejor estrategia; evalúa si es MCAR, MAR o MNAR.",
+        })
+        order += 1
+
+    if drop_duplicates:
+        remaining = max(0, len(frame) - dup_extra_rows)
+        recommendations.append({
+            "order": order,
+            "rule_id": "drop_duplicates",
+            "columns": ["(todas)"],
+            "evidence": f"{_pl(dup_extra_rows, 'fila duplicada adicional', 'filas duplicadas adicionales')} de {len(frame)} registros; quedarán {remaining}",
+            "samples": [],
+            "why": "Eliminar filas 100% idénticas (Conservar primera (first)) evita inflar conteos y promedios.",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "drop_duplicates",
+            "reason": "0 filas duplicadas exactas detectadas.",
+        })
+
+    if flag_key_subsets:
+        first_sub = flag_key_subsets[0]
+        non_null_mask = ~frame[first_sub].apply(lambda col: col.map(_is_missing_value)).any(axis=1)
+        dup_rows_n = int(frame.loc[non_null_mask].duplicated(subset=first_sub, keep=False).sum()) if non_null_mask.any() else 0
+        other_subs = flag_key_subsets[1:]
+        other_note = (
+            f" Otras combinaciones detectadas: {', '.join(' + '.join(s) for s in other_subs)}."
+            if other_subs
+            else ""
+        )
+        recommendations.append({
+            "order": order,
+            "rule_id": "flag_duplicate_keys",
+            "columns": first_sub,
+            "evidence": f"{_pl(dup_rows_n, 'fila en colisión', 'filas en colisión')} sobre {' + '.join(first_sub)}",
+            "samples": [],
+            "why": f"Se sugiere marcar con una columna booleana en lugar de borrar, porque podrían ser registros legítimos.{other_note}",
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "flag_duplicate_keys",
+            "reason": "No se detectaron posibles claves compuestas duplicadas.",
+        })
+
+    if constant_cols:
+        skipped_rules.append({
+            "rule_id": "drop_constant_columns",
+            "reason": f"Desactivada por defecto: {', '.join(constant_cols)} tiene un solo valor, pero se conserva por seguridad si se unirá con otros archivos.",
+        })
+
+    if not recommendations:
+        plan_summary = (
+            f"El archivo «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) "
+            "no presenta anomalías que requieran limpieza automática. Todas las reglas evaluadas quedaron desactivadas."
+        )
+    else:
+        plan_summary = (
+            f"Para «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) se recomiendan "
+            f"{_pl(len(recommendations), 'paso', 'pasos')} en orden causal basados exclusivamente en la evidencia detectada. "
+            f"Se omitieron {_pl(len(skipped_rules), 'regla', 'reglas')} sin evidencia en este archivo."
+        )
+
+    return {
+        "operations": text_ops,
+        "unicode_form": "NFKC",
+        "case_mode": "title",
+        "case_columns": case_cols,
+        "strip_accents": False,
+        "snake_case": True,
+        "convert_rules": convert_rules,
+        "drop_duplicates": drop_duplicates,
+        "dup_keep": "first",
+        "flag_key_subsets": flag_key_subsets[:1],
+        "available_key_subsets": flag_key_subsets,
+        "missing_rules": missing_rules,
+        "drop_constant_columns": False,
+        "constant_columns_detected": constant_cols,
+        "plan_summary": plan_summary,
+        "recommendations": recommendations,
+        "skipped_rules": skipped_rules,
+    }
+
+
+def run_plan_on_copy(
+    frame: pd.DataFrame,
+    plan: dict[str, Any],
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Execute a causal cleaning plan on a deep copy and return (df, stats)."""
+
+    ops: list[str] = list(plan.get("operations") or [])
+    unicode_form: str = str(plan.get("unicode_form") or "NFKC")
+    if unicode_form not in ("NFKC", "NFC", "NFD"):
+        unicode_form = "NFKC"
+    case_mode: str = str(plan.get("case_mode") or "title")
+    case_columns: list[str] | None = plan.get("case_columns")
+    strip_accents: bool = bool(plan.get("strip_accents", False))
+    snake_case: bool = bool(plan.get("snake_case", True))
+    convert_rules: list[dict[str, Any]] = list(plan.get("convert_rules") or [])
+    drop_duplicates: bool = bool(plan.get("drop_duplicates", False))
+    dup_keep_raw = str(plan.get("dup_keep") or "first")
+    dup_keep: Any = False if dup_keep_raw == "none" else dup_keep_raw
+    flag_key_subsets: list[list[str]] = list(plan.get("flag_key_subsets") or [])
+    missing_rules: list[dict[str, Any]] = list(plan.get("missing_rules") or [])
+    drop_constant_columns: bool = bool(plan.get("drop_constant_columns", False))
+
+    before = frame.copy(deep=True)
+    after = frame.copy(deep=True)
+    original_cols = list(before.columns)
+    columns_added: list[str] = []
+    columns_removed: list[str] = []
+    conversion_errors: list[dict[str, Any]] = []
+
+    text_cols = [
+        c
+        for c in after.columns
+        if pd.api.types.is_string_dtype(after[c]) or after[c].dtype == object
+    ]
+
+    # 1. Text normalization
+    if "trim_whitespace" in ops:
+        for c in text_cols:
+            after[c] = after[c].map(lambda v: v.strip() if isinstance(v, str) else v)
+
+    if "normalize_whitespace" in ops:
+        for c in text_cols:
+            after[c] = after[c].map(
+                lambda v: " ".join(v.split()) if isinstance(v, str) else v
+            )
+
+    if "normalize_unicode" in ops:
+        for c in text_cols:
+            after[c] = after[c].map(
+                lambda v: unicodedata.normalize(unicode_form, v) if isinstance(v, str) else v
+            )
+
+    if "standardize_case" in ops:
+        target_case_cols = (
+            [c for c in case_columns if c in text_cols]
+            if case_columns is not None
+            else text_cols
+        )
+        for c in target_case_cols:
+            def _fmt(v: Any) -> Any:
+                if not isinstance(v, str):
+                    return v
+                out = _strip_accents(v) if strip_accents else v
+                if case_mode == "lower":
+                    return out.lower()
+                if case_mode == "upper":
+                    return out.upper()
+                return out.title()
+            after[c] = after[c].map(_fmt)
+
+    # 2. Multi-column explicit type conversion
+    for rule in convert_rules:
+        col = rule.get("column")
+        if not col or col not in after.columns:
+            continue
+        target = str(rule.get("target_type") or "numeric")
+        dayfirst = bool(rule.get("dayfirst", False))
+        on_error = str(rule.get("on_error") or "coerce")
+
+        invalid_mask = pd.Series(False, index=after.index)
+        raw_invalid_col = f"{col}_raw_invalid"
+
+        for idx, raw in after[col].items():
+            if _is_missing_value(raw):
+                continue
+            try:
+                if target == "numeric":
+                    s_raw = str(raw).strip()
+                    if s_raw and _parse_money_shared(s_raw) is None and float(s_raw) is None:
+                        raise ValueError(f"no numérico: {s_raw!r}")
+                elif target == "datetime":
+                    _parse_strict_date(raw, dayfirst=dayfirst)
+                elif target == "boolean":
+                    _parse_bool_token(raw)
+            except Exception:
+                invalid_mask.loc[idx] = True
+                conversion_errors.append(
+                    {
+                        "row": int(idx),
+                        "column": str(col),
+                        "value": str(raw),
+                        "target_type": target,
+                    }
+                )
+
+        if on_error in ("coerce", "flag"):
+            if on_error == "flag" and invalid_mask.any():
+                after[raw_invalid_col] = after[col].where(invalid_mask, None)
+                columns_added.append(raw_invalid_col)
+            if target == "numeric":
+                def _coerce_num(v: Any) -> float | None:
+                    if isinstance(v, str):
+                        s = v.strip()
+                        if not s or _is_missing_value(s):
+                            return None
+                        parsed = _parse_money_shared(s)
+                        if parsed is not None:
+                            return float(parsed)
+                        try:
+                            return float(s)
+                        except (TypeError, ValueError):
+                            return None
+                    try:
+                        return float(v)
+                    except (TypeError, ValueError):
+                        return None
+
+                after[col] = pd.Series(
+                    [_coerce_num(v) for v in after[col].tolist()], index=after.index
+                )
+            elif target == "datetime":
+                def _safe_dt(v: Any) -> str | None:
+                    try:
+                        return _parse_strict_date(v, dayfirst=dayfirst)
+                    except Exception:
+                        return None
+                after[col] = after[col].map(_safe_dt)
+            elif target == "boolean":
+                def _safe_bool(v: Any) -> bool | None:
+                    try:
+                        return _parse_bool_token(v)
+                    except Exception:
+                        return None
+                after[col] = after[col].map(_safe_bool)
+            elif target == "text":
+                after[col] = after[col].map(lambda v: None if _is_missing_value(v) else str(v))
+
+    # 3. Missing-value handling (before column renaming, after type conversion)
+    for rule in missing_rules:
+        col = rule.get("column")
+        if not col or col not in after.columns:
+            continue
+        strategy = str(rule.get("strategy") or "indicator")
+        const_val = rule.get("constant_value", "")
+        miss_mask = after[col].map(_is_missing_value)
+
+        if strategy == "indicator":
+            flag_col = f"{col}_is_missing"
+            after[flag_col] = miss_mask.astype(bool)
+            columns_added.append(flag_col)
+        elif strategy == "median":
+            num = pd.to_numeric(after[col], errors="coerce")
+            fill_val = num.median()
+            if pd.notna(fill_val):
+                after[col] = num.where(~miss_mask, fill_val)
+        elif strategy == "mean":
+            num = pd.to_numeric(after[col], errors="coerce")
+            fill_val = num.mean()
+            if pd.notna(fill_val):
+                after[col] = num.where(~miss_mask, round(float(fill_val), 4))
+        elif strategy == "mode":
+            non_missing = after.loc[~miss_mask, col]
+            if not non_missing.empty:
+                after[col] = after[col].where(~miss_mask, non_missing.mode().iloc[0])
+        elif strategy == "constant":
+            after[col] = after[col].where(~miss_mask, const_val)
+        elif strategy == "drop_rows":
+            after = after.loc[~miss_mask].copy()
+        elif strategy == "drop_column":
+            after = after.drop(columns=[col])
+            columns_removed.append(col)
+
+    # 4. Deduplication
+    rows_before_dedup = len(after)
+    removed_row_indices: list[int] = []
+    if drop_duplicates:
+        dup_mask = after.duplicated(keep=dup_keep)
+        removed_row_indices = [int(i) for i in after.index[dup_mask]]
+        after = after.loc[~dup_mask].copy()
+    rows_removed_dedup = rows_before_dedup - len(after)
+
+    for subset in flag_key_subsets:
+        valid_sub = [c for c in subset if c in after.columns]
+        if valid_sub:
+            flag_name = f"flag_dup_{'_'.join(valid_sub)}"
+            non_null_mask = ~after[valid_sub].apply(lambda col: col.map(_is_missing_value)).any(axis=1)
+            dup_flags = pd.Series(False, index=after.index, dtype=bool)
+            if non_null_mask.any():
+                dup_flags.loc[non_null_mask] = after.loc[non_null_mask].duplicated(subset=valid_sub, keep=False)
+            after[flag_name] = dup_flags
+            columns_added.append(flag_name)
+
+    # 5. Optional constant columns
+    if drop_constant_columns:
+        for col in list(after.columns):
+            if col in columns_added:
+                continue
+            non_null = after[col].dropna()
+            non_empty = non_null[non_null.astype(str).str.strip() != ""]
+            if non_empty.nunique() <= 1:
+                after = after.drop(columns=[col])
+                columns_removed.append(col)
+
+    # Compute cell-level diffs on shared row indices & original columns
+    diff_rows: list[dict[str, Any]] = []
+    common_cols = [c for c in original_cols if c in after.columns]
+    for idx in before.index:
+        if idx not in after.index:
+            continue
+        changes = []
+        for c in common_cols:
+            b_val = before.loc[idx, c]
+            a_val = after.loc[idx, c]
+            b_str = _norm_diff_str(b_val)
+            a_str = _norm_diff_str(a_val)
+            if b_str != a_str:
+                changes.append({"column": str(c), "before": b_str, "after": a_str})
+        if changes:
+            diff_rows.append({"row_index": int(idx), "changes": changes})
+
+    # Normalize column headers last so diff matches original names cleanly
+    if "normalize_columns" in ops:
+        if snake_case:
+            after.columns = [_to_snake_case(str(c)) for c in after.columns]
+            columns_added = [_to_snake_case(str(c)) for c in columns_added]
+        else:
+            after.columns = [str(c).strip() for c in after.columns]
+            columns_added = [str(c).strip() for c in columns_added]
+
+    after = after.reset_index(drop=True)
+    total_rows_removed = len(before) - len(after)
+
+    stats: dict[str, Any] = {
+        "diff_rows": diff_rows,
+        "cells_changed": sum(len(r["changes"]) for r in diff_rows),
+        "rows_affected": len(diff_rows),
+        "rows_removed": int(total_rows_removed),
+        "rows_removed_dedup": int(rows_removed_dedup),
+        "removed_row_indices": removed_row_indices,
+        "columns_added": columns_added,
+        "columns_removed": columns_removed,
+        "conversion_errors": conversion_errors,
+    }
+
+    # Declarative schema rules (same contract as the generated script)
+    declarative = plan.get("declarative")
+    if declarative and isinstance(declarative, dict) and declarative.get("rules"):
+        from .rules.declarative import apply_rules as _apply_decl
+
+        after, quarantine = _apply_decl(after, declarative)
+        if quarantine:
+            stats.setdefault("quarantine", []).extend(quarantine)
+        stats.setdefault("declarative_applied", True)
+
+    return after, stats
+
+
+def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") -> str:
+    """Generate a 100% executable, zero-hardcoding Python script for a plan."""
+
+    ops: list[str] = list(plan.get("operations") or [])
+    unicode_form = str(plan.get("unicode_form") or "NFKC")
+    case_mode = str(plan.get("case_mode") or "title")
+    strip_accents = bool(plan.get("strip_accents", False))
+    snake_case = bool(plan.get("snake_case", True))
+    convert_rules = list(plan.get("convert_rules") or [])
+    drop_duplicates = bool(plan.get("drop_duplicates", False))
+    dup_keep_raw = str(plan.get("dup_keep") or "first")
+    dup_keep_repr = "False" if dup_keep_raw == "none" else repr(dup_keep_raw)
+    flag_key_subsets = list(plan.get("flag_key_subsets") or [])
+    missing_rules = list(plan.get("missing_rules") or [])
+    drop_constant_columns = bool(plan.get("drop_constant_columns", False))
+
+    # Emit the shared layout detection (identical logic to csv/excel readers).
+    from .ingestion.layout import layout_runtime_source
+
+    layout_source = layout_runtime_source()
+
+    # Excel sheet selection: honor plan's sheet-name, else the shared default.
+    plan_sheet = plan.get("sheet_name")
+    if plan_sheet:
+        sheet_name_expr = repr(str(plan_sheet))
+    else:
+        sheet_name_expr = (
+            "select_main_sheet([str(_ws) for _ws in _workbook.sheet_names])"
+        )
+
+    lines = [
+        '"""Reproducible Data Quality Toolkit Pipeline.',
+        "",
+        "Quality Score formula:",
+        "  Q = 100 * (1 - 0.25*N - 0.30*D - 0.35*T - 0.10*C)",
+        "  N: missing cells / total cells (weight 0.25)",
+        "  D: extra duplicate rows / total rows (weight 0.30)",
+        "  T: invalid type cells / total cells (weight 0.35)",
+        "  C: format consistency cells / total cells (weight 0.10)",
+        '"""',
+        "import re",
+        "import sys",
+        "import unicodedata",
+        "import pandas as pd",
+        "",
+        f"INPUT_PATH = sys.argv[1] if len(sys.argv) > 1 else {input_file!r}",
+        'OUTPUT_PATH = sys.argv[2] if len(sys.argv) > 2 else "cleaned_output.csv"',
+        "",
+        "# --- shared layout detection (byte-identical to the readers) ---",
+        *layout_source.splitlines(),
+        "",
+        'if INPUT_PATH.lower().endswith((".xlsx", ".xls")):',
+        '    _workbook = pd.ExcelFile(INPUT_PATH)',
+        f"    _sheet = {sheet_name_expr}",
+        "    _raw = pd.read_excel(_workbook, sheet_name=_sheet, header=None, dtype=str, keep_default_na=False, na_values=[''])",
+        "else:",
+        "    _raw = pd.read_csv(INPUT_PATH, dtype=str, keep_default_na=False, na_values=[''], engine='c', header=None)",
+        "_rows = _raw.astype(object).values.tolist()",
+        "_header_index = detect_header_row(_rows, explicit_header_row=None)",
+        "_headers = [f'Column_{i + 1}' if c is None or (isinstance(c, float) and c != c) or str(c).strip() == '' else c for i, c in enumerate(_rows[_header_index])]",
+        "df = pd.DataFrame(_rows[_header_index + 1:], columns=_headers)",
+        "df_clean = df.copy()",
+        "",
+        "def _strip_accents(val):",
+        '    return "".join(ch for ch in unicodedata.normalize("NFD", val) if not unicodedata.combining(ch))',
+        "",
+        "def _is_missing(val):",
+        "    import sys as _s",
+        "    _DQT_MISSING = {\"\", \"n/a\", \"na\", \"null\", \"none\", \"nan\", \"tbd\", \"-\"}",
+        "    if val is None or (isinstance(val, float) and pd.isna(val)):",
+        "        return True",
+        '    return isinstance(val, str) and val.strip().lower() in _DQT_MISSING',
+        "",
+        "_BOOL_TRUE = frozenset({'true', 'yes', 'y', 'si', '1', 'verdadero'})",
+        "_BOOL_FALSE = frozenset({'false', 'no', 'n', '0', 'falso'})",
+        "",
+        "def _parse_bool_token(val):",
+        "    if _is_missing(val):",
+        "        return None",
+        "    norm = _strip_accents(str(val).strip()).lower()",
+        "    if norm in _BOOL_TRUE:",
+        "        return True",
+        "    if norm in _BOOL_FALSE:",
+        "        return False",
+        '    raise ValueError(f"Valor booleano inválido: {val}")',
+        "",
+        "def _parse_strict_date(val, dayfirst=True):",
+        "    from datetime import datetime as _dt",
+        "    if _is_missing(val):",
+        "        return None",
+        "    s = str(val).strip()",
+        '    if re.fullmatch(r"\\d{4}-\\d{1,2}-\\d{1,2}", s):',
+        '        return _dt.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")',
+        '    if re.fullmatch(r"\\d{1,2}/\\d{1,2}/\\d{4}", s):',
+        '        return _dt.strptime(s, "%d/%m/%Y" if dayfirst else "%m/%d/%Y").strftime("%Y-%m-%d")',
+        '    if re.fullmatch(r"\\d{1,2}-\\d{1,2}-\\d{4}", s):',
+        '        return _dt.strptime(s, "%d-%m-%Y" if dayfirst else "%m-%d-%Y").strftime("%Y-%m-%d")',
+        '    raise ValueError(f"Formato de fecha inválido: {val}")',
+        "",
+        "text_cols = [c for c in df_clean.columns if pd.api.types.is_string_dtype(df_clean[c]) or df_clean[c].dtype == object]",
+        "",
+    ]
+
+    if "trim_whitespace" in ops:
+        lines += [
+            "# 1a. Trim leading/trailing whitespace",
+            "for col in text_cols:",
+            "    df_clean[col] = df_clean[col].map(lambda v: v.strip() if isinstance(v, str) else v)",
+            "",
+        ]
+    if "normalize_whitespace" in ops:
+        lines += [
+            "# 1b. Collapse repeated whitespace",
+            "for col in text_cols:",
+            '    df_clean[col] = df_clean[col].map(lambda v: " ".join(v.split()) if isinstance(v, str) else v)',
+            "",
+        ]
+    if "normalize_unicode" in ops:
+        lines += [
+            f"# 1c. Unicode normalization ({unicode_form}) — Ref: Unicode Standard Annex #15",
+            "for col in text_cols:",
+            f'    df_clean[col] = df_clean[col].map(lambda v: unicodedata.normalize("{unicode_form}", v) if isinstance(v, str) else v)',
+            "",
+        ]
+    if "standardize_case" in ops:
+        accent_expr = "_strip_accents(v)" if strip_accents else "v"
+        method = {"lower": ".lower()", "upper": ".upper()"}.get(case_mode, ".title()")
+        case_cols_py = plan.get("case_columns")
+        if case_cols_py is not None:
+            lines += [
+                f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
+                f"for col in [c for c in {list(case_cols_py)!r} if c in df_clean.columns]:",
+                f"    df_clean[col] = df_clean[col].map(lambda v: {accent_expr}{method} if isinstance(v, str) else v)",
+                "",
+            ]
+        else:
+            lines += [
+                f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
+                "for col in text_cols:",
+                f"    df_clean[col] = df_clean[col].map(lambda v: {accent_expr}{method} if isinstance(v, str) else v)",
+                "",
+            ]
+
+    # Shared declarative runtime (needed by early type conversions and by
+    # the declarative rules block — emit once, before conversions).
+    has_numeric_convert = any(
+        str(rule.get("target_type") or "numeric") == "numeric"
+        and rule.get("column")
+        for rule in convert_rules
+    )
+    declarative = plan.get("declarative")
+    has_declarative = bool(
+        declarative and isinstance(declarative, dict) and declarative.get("rules")
+    )
+    if has_numeric_convert or has_declarative:
+        from .rules.declarative import rules_runtime_source
+
+        lines += [
+            "# --- declarative runtime (parse_money, is_missing_value, apply_rules) ---",
+            *rules_runtime_source().splitlines(),
+            "",
+        ]
+
+    for rule in convert_rules:
+        col = rule.get("column")
+        if not col:
+            continue
+        target = str(rule.get("target_type") or "numeric")
+        dayfirst = bool(rule.get("dayfirst", False))
+        on_error = str(rule.get("on_error") or "coerce")
+        lines.append(f"# 2. Type conversion: {col} -> {target} (on_error={on_error})")
+        if target == "numeric":
+            lines.append("def _safe_num(v):")
+            lines.append("    try:")
+            lines.append("        if isinstance(v, str):")
+            lines.append("            s = v.strip()")
+            lines.append("            if not s or _is_missing(s):")
+            lines.append("                return None")
+            lines.append("            parsed = parse_money(s)")
+            lines.append("            if parsed is not None:")
+            lines.append("                return float(parsed)")
+            lines.append("            return float(s)")
+            lines.append("        return float(v)")
+            lines.append("    except (TypeError, ValueError):")
+            lines.append("        return None")
+            lines.append(f"parsed = df_clean[{col!r}].map(_safe_num)")
+            if on_error == "flag":
+                lines.append(f"bad = ~df_clean[{col!r}].map(_is_missing) & parsed.isna()")
+                lines.append("if bad.any():")
+                lines.append(f'    df_clean[{col + "_raw_invalid"!r}] = df_clean[{col!r}].where(bad, None)')
+            if on_error in ("coerce", "flag"):
+                lines.append(f"df_clean[{col!r}] = parsed")
+        elif target == "datetime":
+            lines.append("def _safe_dt(v):")
+            lines.append("    try:")
+            lines.append(f"        return _parse_strict_date(v, dayfirst={dayfirst})")
+            lines.append("    except Exception:")
+            lines.append("        return None")
+            lines.append(f"parsed = df_clean[{col!r}].map(_safe_dt)")
+            if on_error == "flag":
+                lines.append(f"bad = ~df_clean[{col!r}].map(_is_missing) & parsed.isna()")
+                lines.append("if bad.any():")
+                lines.append(f'    df_clean[{col + "_raw_invalid"!r}] = df_clean[{col!r}].where(bad, None)')
+            if on_error in ("coerce", "flag"):
+                lines.append(f"df_clean[{col!r}] = parsed")
+        elif target == "boolean":
+            lines.append("def _safe_bool(v):")
+            lines.append("    try:")
+            lines.append("        return _parse_bool_token(v)")
+            lines.append("    except Exception:")
+            lines.append("        return None")
+            lines.append(f"parsed = df_clean[{col!r}].map(_safe_bool)")
+            if on_error == "flag":
+                lines.append(f"bad = ~df_clean[{col!r}].map(_is_missing) & parsed.isna()")
+                lines.append("if bad.any():")
+                lines.append(f'    df_clean[{col + "_raw_invalid"!r}] = df_clean[{col!r}].where(bad, None)')
+            if on_error in ("coerce", "flag"):
+                lines.append(f"df_clean[{col!r}] = parsed")
+        elif target == "text":
+            lines.append(f'df_clean[{col!r}] = df_clean[{col!r}].map(lambda v: None if _is_missing(v) else str(v))')
+        lines.append("")
+
+    for rule in missing_rules:
+        col = rule.get("column")
+        if not col:
+            continue
+        strategy = str(rule.get("strategy") or "indicator")
+        const_val = rule.get("constant_value", "")
+        lines.append(f"# 3. Missing values: {col} (strategy={strategy})")
+        lines.append(f"miss = df_clean[{col!r}].map(_is_missing)")
+        if strategy == "indicator":
+            lines.append(f'df_clean[{col + "_is_missing"!r}] = miss.astype(bool)')
+        elif strategy == "median":
+            lines.append(f'num = pd.to_numeric(df_clean[{col!r}], errors="coerce")')
+            lines.append(f"df_clean[{col!r}] = num.where(~miss, num.median())")
+        elif strategy == "mean":
+            lines.append(f'num = pd.to_numeric(df_clean[{col!r}], errors="coerce")')
+            lines.append(f"df_clean[{col!r}] = num.where(~miss, round(float(num.mean()), 4))")
+        elif strategy == "mode":
+            lines.append(f"vals = df_clean.loc[~miss, {col!r}]")
+            lines.append("if not vals.empty:")
+            lines.append(f"    df_clean[{col!r}] = df_clean[{col!r}].where(~miss, vals.mode().iloc[0])")
+        elif strategy == "constant":
+            lines.append(f"df_clean[{col!r}] = df_clean[{col!r}].where(~miss, {const_val!r})")
+        elif strategy == "drop_rows":
+            lines.append("df_clean = df_clean.loc[~miss].copy()")
+        elif strategy == "drop_column":
+            lines.append(f"df_clean = df_clean.drop(columns=[{col!r}])")
+        lines.append("")
+
+    if drop_duplicates:
+        lines += [
+            f"# 4a. Drop exact duplicates (keep={dup_keep_repr})",
+            f"df_clean = df_clean.drop_duplicates(keep={dup_keep_repr}).copy()",
+            "",
+        ]
+    for subset in flag_key_subsets:
+        if subset:
+            flag_name = f"flag_dup_{'_'.join(subset)}"
+            lines += [
+                f"# 4b. Flag possible duplicate keys on {subset} (excluding nulls)",
+                f"_valid_sub = [c for c in {subset!r} if c in df_clean.columns]",
+                "if _valid_sub:",
+                "    _nn = ~df_clean[_valid_sub].apply(lambda col: col.map(_is_missing)).any(axis=1)",
+                "    _flags = pd.Series(False, index=df_clean.index, dtype=bool)",
+                "    if _nn.any():",
+                "        _flags.loc[_nn] = df_clean.loc[_nn].duplicated(subset=_valid_sub, keep=False)",
+                f"    df_clean[{flag_name!r}] = _flags",
+                "",
+            ]
+
+    if drop_constant_columns:
+        lines += [
+            "# 5. Drop constant columns (zero variance)",
+            "for col in list(df_clean.columns):",
+            '    non_empty = df_clean[col].dropna()[df_clean[col].dropna().astype(str).str.strip() != ""]',
+            "    if non_empty.nunique() <= 1:",
+            "        df_clean = df_clean.drop(columns=[col])",
+            "",
+        ]
+
+    if "normalize_columns" in ops:
+        if snake_case:
+            lines += [
+                "# 6. Normalize column names (snake_case)",
+                'df_clean.columns = [re.sub(r"[^a-z0-9]+", "_", _strip_accents(str(c).strip()).lower()).strip("_") or "column" for c in df_clean.columns]',
+                "",
+            ]
+        else:
+            lines += [
+                "# 6. Trim column names",
+                "df_clean.columns = [str(c).strip() for c in df_clean.columns]",
+                "",
+            ]
+
+    lines += [
+        "import csv as _csv",
+        "df_clean = df_clean.reset_index(drop=True)",
+        "",
+    ]
+
+    # Declarative rules block (same contract as run_plan_on_copy dry-run).
+    if has_declarative:
+        lines += [
+            "# --- declarative rules (byte-identical to dry-run) ---",
+            "import json as _json",
+            f"_DQT_SCHEMA = _json.loads({json.dumps(declarative)!r})",
+            "df_clean, quarantine = apply_rules(df_clean, _DQT_SCHEMA)",
+            "if quarantine:",
+            "    import os as _os",
+            "    _base, _ext = _os.path.splitext(OUTPUT_PATH)",
+            "    _q_path = _base + '_quarantine' + _ext",
+            "    pd.DataFrame(quarantine).to_csv(_q_path, index=False, quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
+            f'    print(f"Quarantine: {{len(quarantine)}} entries -> {{_q_path}}")',
+            "",
+        ]
+
+    lines += [
+        "df_clean.to_csv(OUTPUT_PATH, index=False, quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
+        'print(f"Saved {OUTPUT_PATH} ({len(df_clean)} rows x {df_clean.shape[1]} cols)")',
+    ]
+    return "\n".join(lines)

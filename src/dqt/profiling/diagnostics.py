@@ -41,8 +41,9 @@ def missing_pattern_summary(
     all_missing = mask.all(axis=1)
     combinations: Counter[tuple[str, ...]] = Counter()
 
-    for _, row in mask.loc[any_missing].iterrows():
-        combinations[tuple(column for column in frame.columns if bool(row[column]))] += 1
+    col_names = tuple(frame.columns)
+    for row in mask.loc[any_missing].to_numpy(dtype=bool):
+        combinations[tuple(col for col, flag in zip(col_names, row) if flag)] += 1
 
     top_combinations = tuple(
         MissingCombination(columns=columns, count=count)
@@ -241,10 +242,12 @@ def build_data_diagnostics(
     frame: pd.DataFrame,
     profiles: tuple[ColumnProfile, ...],
     excel_structure: ExcelStructure | None = None,
+    *,
+    mask: pd.DataFrame | None = None,
 ) -> DataDiagnostics:
     """Build the complete extended diagnostics for an analysis."""
 
-    mask = missing_mask(frame)
+    mask = missing_mask(frame) if mask is None else mask
     return DataDiagnostics(
         missing=missing_pattern_summary(frame, mask),
         unicode=unicode_profiles(frame, mask),

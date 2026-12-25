@@ -20,7 +20,7 @@ Un buen reporte debe incluir:
 - Descripción clara y precisa del problema.
 - Pasos para reproducirlo, usando **datos sintéticos** (nunca datos reales).
 - Impacto potencial de la vulnerabilidad.
-- Entorno: versión del proyecto (o commit), sistema operativo, versión de Python y modo de ejecución (dashboard, CLI, portable).
+- Entorno: versión del proyecto (o commit), sistema operativo, versión de Python/Node y modo de ejecución (FastAPI + React, CLI).
 
 ## Alcance
 

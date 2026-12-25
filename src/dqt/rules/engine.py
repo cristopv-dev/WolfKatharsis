@@ -44,6 +44,8 @@ def _empty_frame(frame: pd.DataFrame) -> pd.DataFrame:
 def run_rules(
     frame: pd.DataFrame,
     rules: Sequence[Rule] | None = None,
+    *,
+    missing_mask: pd.DataFrame | None = None,
 ) -> RuleOutcome:
     """Run all rules and return findings plus non-overlapping category masks."""
 
@@ -53,8 +55,14 @@ def run_rules(
     consistency = _empty_frame(frame)
     duplicate_rows = pd.Series(False, index=frame.index, dtype=bool)
 
+    missing = compute_missing_mask(frame) if missing_mask is None else missing_mask
+
     for rule in active_rules:
-        for result in rule.check(frame):
+        if rule.code in {"MISSING_VALUES", "DATA_TYPE_VALIDATION", "FORMAT_INCONSISTENCIES"}:
+            rule_results = rule.check(frame, missing_mask_df=missing)
+        else:
+            rule_results = rule.check(frame)
+        for result in rule_results:
             findings.append(result.finding)
 
             if result.cell_mask is not None:
@@ -75,7 +83,6 @@ def run_rules(
                     result.row_mask.fillna(False).astype(bool).to_numpy()
                 )
 
-    missing = compute_missing_mask(frame)
     findings.sort(
         key=lambda finding: (
             SEVERITY_ORDER.get(finding.severity.value, 99),

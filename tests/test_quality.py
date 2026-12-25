@@ -17,7 +17,8 @@ def test_score_formula_and_denominators(analyze_frame) -> None:
     result = analyze_frame(frame)
     components = result.components
 
-    expected_score = 100 * (1 - 0.4 * (1 / 6) - 0.3 * (1 / 3))
+    # Weights must stay in sync with src/dqt/config.py SCORE_WEIGHTS (missing=0.25, duplicates=0.30)
+    expected_score = 100 * (1 - 0.25 * (1 / 6) - 0.30 * (1 / 3))
     assert components.missing_ratio == pytest.approx(1 / 6)
     assert components.duplicate_ratio == pytest.approx(1 / 3)
     assert components.invalid_type_ratio == 0.0
@@ -32,7 +33,7 @@ def test_missing_whitespace_is_not_counted_as_format(analyze_frame) -> None:
 
     assert result.components.missing_ratio == pytest.approx(0.5)
     assert result.components.consistency_ratio == 0.0
-    assert result.components.score == pytest.approx(80.0)
+    assert result.components.score == pytest.approx(100 * (1 - 0.25 * 0.5))  # 87.5 con missing=0.25
 
 
 def test_clean_frame_scores_one_hundred(analyze_frame, clean_frame) -> None:

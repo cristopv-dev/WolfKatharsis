@@ -1,0 +1,784 @@
+import { useEffect, useState } from 'react'
+import { Download, Loader2, Sparkles, Plus, Trash2 } from 'lucide-react'
+import type { QualityResult } from './types'
+
+interface ConvertRule {
+  column: string
+  target_type: 'numeric' | 'datetime' | 'boolean' | 'text'
+  dayfirst: boolean
+  on_error: 'flag' | 'coerce' | 'report'
+}
+
+interface MissingRule {
+  column: string
+  strategy: 'indicator' | 'median' | 'mean' | 'mode' | 'constant' | 'drop_rows' | 'drop_column'
+  constant_value: string
+}
+
+interface PreviewResponse {
+  score_before: number
+  score_after: number
+  delta_score: number
+  dimensions_before: { completeness: number; uniqueness: number; validity: number; consistency: number }
+  dimensions_after: { completeness: number; uniqueness: number; validity: number; consistency: number }
+  findings_before: number
+  findings_after: number
+  findings_resolved: number
+  remaining_findings: { code: string; column: string; severity: string; description: string }[]
+  cells_changed: number
+  rows_affected: number
+  rows_removed: number
+  removed_row_indices?: number[]
+  columns_added: string[]
+  columns_removed: string[]
+  conversion_errors: { row: number; column: string; value: string; target_type: string }[]
+  diff_rows: { row_index: number; changes: { column: string; before: string; after: string }[] }[]
+}
+
+interface Props {
+  result: QualityResult | null
+  cleanedApplied: boolean
+  onApplied: (newResult: QualityResult) => void
+  onGoExport: () => void
+}
+
+const TEXT_OPS: { id: string; title: string; desc: string; guide: string }[] = [
+  {
+    id: 'trim_whitespace',
+    title: 'Quitar espacios sobrantes',
+    desc: 'Elimina espacios al inicio y final de cada celda.',
+    guide: 'Evita que "Texto·" y "Texto" se cuenten como categorías distintas (· = espacio).',
+  },
+  {
+    id: 'normalize_whitespace',
+    title: 'Corregir dobles espacios',
+    desc: 'Convierte múltiples espacios internos en uno solo.',
+    guide: 'Ejemplo: "Ana···Pérez" → "Ana·Pérez" (· = espacio). Mejora la coincidencia exacta entre registros.',
+  },
+  {
+    id: 'normalize_unicode',
+    title: 'Unificar caracteres Unicode',
+    desc: 'Estandariza símbolos y tildes invisibles.',
+    guide: 'NFKC (recomendado tabular, convierte m²→m2), NFC (une tildes sin alterar símbolos), NFD (separa tildes como paso interno).',
+  },
+  {
+    id: 'standardize_case',
+    title: 'Estandarizar mayúsculas',
+    desc: 'Solo en las columnas seleccionadas (protege correos y códigos).',
+    guide: 'Conviene aplicarlo solo a texto libre o nombres propios. No lo actives en emails, códigos ni IDs.',
+  },
+  {
+    id: 'normalize_columns',
+    title: 'Limpiar nombres de columnas',
+    desc: 'Convierte encabezados a formato snake_case.',
+    guide: 'Ejemplo: "Fecha de Venta" → "fecha_de_venta". Evita errores al usar SQL, Python o scripts automáticos.',
+  },
+]
+
+export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoExport }: Props) {
+  const columns = result?.column_profiles.map((c) => c.name) ?? []
+
+  const [operations, setOperations] = useState<string[]>([])
+  const [unicodeForm, setUnicodeForm] = useState<'NFKC' | 'NFC' | 'NFD'>('NFKC')
+  const [caseMode, setCaseMode] = useState<'title' | 'lower' | 'upper'>('title')
+  const [caseColumns, setCaseColumns] = useState<string[]>([])
+  const [stripAccents, setStripAccents] = useState(false)
+  const [snakeCase, setSnakeCase] = useState(true)
+  const [convertRules, setConvertRules] = useState<ConvertRule[]>([])
+  const [missingRules, setMissingRules] = useState<MissingRule[]>([])
+  const [dropDuplicates, setDropDuplicates] = useState(false)
+  const [dupKeep, setDupKeep] = useState<'first' | 'last' | 'none'>('first')
+  const [flagKeySubsets, setFlagKeySubsets] = useState<string[][]>([])
+  const [availableKeySubsets, setAvailableKeySubsets] = useState<string[][]>([])
+  const [dropConstantColumns, setDropConstantColumns] = useState(false)
+  const [planSummary, setPlanSummary] = useState<string>('')
+  const [recommendations, setRecommendations] = useState<
+    { order: number; rule_id: string; columns: string[]; evidence: string; samples: string[]; why: string; caution: string | null }[]
+  >([])
+  const [skippedRules, setSkippedRules] = useState<{ rule_id: string; reason: string }[]>([])
+
+  const [preview, setPreview] = useState<PreviewResponse | null>(null)
+  const [script, setScript] = useState<string>('')
+  const [codeTab, setCodeTab] = useState<'python' | 'json'>('python')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [guidedMode, setGuidedMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('dqt_guided_mode')
+      return saved === null ? true : saved === 'true'
+    } catch {
+      return true
+    }
+  })
+
+  const toggleGuidedMode = () => {
+    setGuidedMode((prev) => {
+      const next = !prev
+      try { localStorage.setItem('dqt_guided_mode', String(next)) } catch {}
+      return next
+    })
+  }
+
+  const showSpaces = (s: string) =>
+    s.replace(/ /g, '·').replace(/\t/g, '→').replace(/\u00a0/g, '␣')
+
+  const buildPayload = () => ({
+    operations,
+    unicode_form: unicodeForm,
+    case_mode: caseMode,
+    case_columns: caseColumns,
+    strip_accents: stripAccents,
+    snake_case: snakeCase,
+    convert_rules: convertRules,
+    missing_rules: missingRules,
+    drop_duplicates: dropDuplicates,
+    dup_keep: dupKeep,
+    flag_key_subsets: flagKeySubsets,
+    drop_constant_columns: dropConstantColumns,
+  })
+
+  const fetchSuggest = async () => {
+    if (!result) return
+    setLoading(true)
+    setError(null)
+    try {
+      const r = await fetch('/api/clean/suggest', { method: 'POST' })
+      if (!r.ok) throw new Error((await r.json()).detail || 'Error al sugerir plan')
+      const plan = await r.json()
+      setOperations(plan.operations ?? [])
+      setUnicodeForm(plan.unicode_form ?? 'NFKC')
+      setCaseMode(plan.case_mode ?? 'title')
+      setCaseColumns(plan.case_columns ?? [])
+      setStripAccents(Boolean(plan.strip_accents))
+      setSnakeCase(Boolean(plan.snake_case ?? true))
+      setConvertRules(plan.convert_rules ?? [])
+      setMissingRules(plan.missing_rules ?? [])
+      setDropDuplicates(Boolean(plan.drop_duplicates))
+      setDupKeep(plan.dup_keep ?? 'first')
+      setFlagKeySubsets(plan.flag_key_subsets ?? [])
+      setAvailableKeySubsets(plan.available_key_subsets ?? [])
+      setDropConstantColumns(Boolean(plan.drop_constant_columns))
+      setPlanSummary(plan.plan_summary ?? '')
+      setRecommendations(plan.recommendations ?? [])
+      setSkippedRules(plan.skipped_rules ?? [])
+      setPreview(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error inesperado')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Reset all state cleanly when switching to a different file
+  useEffect(() => {
+    setOperations([])
+    setCaseColumns([])
+    setConvertRules([])
+    setMissingRules([])
+    setDropDuplicates(false)
+    setFlagKeySubsets([])
+    setAvailableKeySubsets([])
+    setDropConstantColumns(false)
+    setPreview(null)
+    setPlanSummary('')
+    setRecommendations([])
+    setSkippedRules([])
+    setScript('')
+    if (result) {
+      fetchSuggest()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result?.file_name])
+
+  // Keep Python script in sync with current plan
+  useEffect(() => {
+    if (!result) return
+    const payload = buildPayload()
+    const timer = setTimeout(() => {
+      fetch('/api/clean/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.script) setScript(d.script)
+        })
+        .catch(() => {})
+    }, 150)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [operations, unicodeForm, caseMode, caseColumns, stripAccents, snakeCase, convertRules, missingRules, dropDuplicates, dupKeep, flagKeySubsets, dropConstantColumns, result?.file_name])
+
+  const runPreview = async () => {
+    if (!result) return
+    setLoading(true)
+    setError(null)
+    try {
+      const r = await fetch('/api/clean/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload()),
+      })
+      if (!r.ok) throw new Error((await r.json()).detail || 'Error en simulación')
+      setPreview(await r.json())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error inesperado')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const runApply = async () => {
+    if (!result) return
+    setLoading(true)
+    setError(null)
+    try {
+      const r = await fetch('/api/clean/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload()),
+      })
+      if (!r.ok) throw new Error((await r.json()).detail || 'Error al aplicar cambios')
+      const data: QualityResult = await r.json()
+      setPreview(null)
+      onApplied(data)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error inesperado')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const downloadScript = () => {
+    const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'dqt_pipeline.py'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const toggleOp = (id: string) => {
+    setPreview(null)
+    setOperations((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  if (!result) {
+    return (
+      <div className="bg-surface border border-dashed border-border rounded-lg p-10 text-center text-sm text-ink-muted">
+        Carga primero un dataset en <strong>1. Cargar datos</strong> para configurar el plan de limpieza.
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {error && (
+        <div className="rounded-md border border-error bg-error-container text-on-error-container px-4 py-3 text-sm">
+          {error}
+        </div>
+      )}
+
+      {cleanedApplied && (
+        <div className="rounded-lg border border-border bg-success-container text-on-success-container px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            <strong>✓ Copia limpia guardada en sesión.</strong> El archivo original permanece intacto. Score actual:{' '}
+            <strong className="font-mono">{result.components.score.toFixed(1)}/100</strong>.
+          </span>
+          <div className="flex items-center gap-3">
+            <a
+              href="/api/export/cleaned"
+              download
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-low"
+            >
+              <Download size={13} /> Descargar CSV limpio
+            </a>
+            <button type="button" onClick={onGoExport} className="font-semibold underline cursor-pointer">
+              Ir a 4. Exportar →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Header bar with Auto-suggest */}
+      <div className="bg-surface border border-border rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display font-semibold text-base text-ink">
+            1. Plan causal de limpieza (multi-columna)
+          </h2>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Orden de ejecución: Texto → Tipos → Faltantes → Deduplicación → Columnas constantes.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+            <input type="checkbox" checked={guidedMode} onChange={toggleGuidedMode} className="accent-primary" />
+            Modo guiado
+          </label>
+          <button
+            type="button"
+            onClick={fetchSuggest}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-border bg-surface-low hover:bg-surface-mid text-xs font-semibold text-ink cursor-pointer"
+          >
+            <Sparkles size={14} className="text-primary" />
+            Sugerir plan automático
+          </button>
+        </div>
+      </div>
+
+      {/* Personalized explanation panel */}
+      {planSummary && (
+        <details open className="bg-surface border border-border rounded-lg overflow-hidden">
+          <summary className="px-5 py-3 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
+            <span>¿Por qué se recomienda este plan?</span>
+            <span className="font-mono text-[11px] font-normal text-ink-muted">
+              {recommendations.length} {recommendations.length === 1 ? 'paso' : 'pasos'} · {skippedRules.length} {skippedRules.length === 1 ? 'omitida' : 'omitidas'}
+            </span>
+          </summary>
+          <div className="px-5 pb-4 pt-2 border-t border-border flex flex-col gap-3 text-xs">
+            <p className="text-ink leading-relaxed">{planSummary}</p>
+            {recommendations.length > 0 && (
+              <ul className="space-y-2 list-none p-0 m-0">
+                {recommendations.map((rec) => (
+                  <li key={`${rec.order}-${rec.rule_id}`} className="rounded-md border border-border bg-surface-low p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <span className="font-mono font-semibold text-primary">
+                        {rec.order}. {rec.rule_id}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-surface border border-border font-mono text-[10px] text-ink-muted">
+                        {rec.evidence}
+                      </span>
+                    </div>
+                    <p className="text-ink">{rec.why}</p>
+                    {rec.samples.length > 0 && (
+                      <div className="mt-1 font-mono text-[10px] text-ink-muted">
+                        Muestras reales: {rec.samples.map((s) => `"${s}"`).join(', ')}
+                      </div>
+                    )}
+                    {rec.caution && (
+                      <div className="mt-1 text-[11px] text-warning font-medium">⚠ {rec.caution}</div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {skippedRules.length > 0 && (
+              <details className="text-[11px] text-ink-muted">
+                <summary className="cursor-pointer font-semibold text-ink">
+                  Ver {skippedRules.length} {skippedRules.length === 1 ? 'regla omitida' : 'reglas omitidas'} y por qué
+                </summary>
+                <ul className="mt-1.5 space-y-1 list-disc pl-4">
+                  {skippedRules.map((s) => (
+                    <li key={s.rule_id}>
+                      <code className="font-mono text-ink">{s.rule_id}</code>: {s.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        </details>
+      )}
+
+      {/* Text normalization */}
+      <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
+        <h3 className="font-display font-semibold text-sm text-ink">A. Limpieza de texto y encabezados</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {TEXT_OPS.map((op) => {
+            const checked = operations.includes(op.id)
+            return (
+              <div key={op.id} className={`rounded-md border p-3 text-xs flex flex-col gap-2 ${checked ? 'border-primary bg-surface-low' : 'border-border bg-surface'}`}>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={checked} onChange={() => toggleOp(op.id)} className="accent-primary mt-0.5" />
+                  <span>
+                    <span className="font-semibold text-ink inline-flex items-center gap-1.5">
+                      {op.title}
+                      <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-border text-[9px] text-ink-muted cursor-help" title={op.guide}>?</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-primary block">{op.id}</span>
+                    <span className="text-ink-muted">{op.desc}</span>
+                    {guidedMode && (
+                      <span className="block mt-1 text-[11px] text-secondary leading-snug">{op.guide}</span>
+                    )}
+                  </span>
+                </label>
+                {checked && op.id === 'normalize_unicode' && (
+                  <select value={unicodeForm} onChange={(e) => { setUnicodeForm(e.target.value as 'NFKC' | 'NFC' | 'NFD'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-xs">
+                    <option value="NFKC">NFKC (Recomendado)</option>
+                    <option value="NFC">NFC (Estándar web)</option>
+                    <option value="NFD">NFD (Separar tildes)</option>
+                  </select>
+                )}
+                {checked && op.id === 'standardize_case' && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select value={caseMode} onChange={(e) => { setCaseMode(e.target.value as 'title' | 'lower' | 'upper'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-xs">
+                        <option value="title">Title Case</option>
+                        <option value="lower">minúsculas</option>
+                        <option value="upper">MAYÚSCULAS</option>
+                      </select>
+                      <label className="flex items-center gap-1 text-ink-muted cursor-pointer">
+                        <input type="checkbox" checked={stripAccents} onChange={(e) => { setStripAccents(e.target.checked); setPreview(null) }} className="accent-primary" />
+                        Sin tildes
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {columns.map((c) => {
+                        const sel = caseColumns.includes(c)
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              setPreview(null)
+                              setCaseColumns((prev) => (sel ? prev.filter((x) => x !== c) : [...prev, c]))
+                            }}
+                            className={`px-2 py-0.5 rounded-full font-mono text-[10px] border cursor-pointer ${sel ? 'bg-primary text-white border-primary' : 'bg-surface text-ink-muted border-border'}`}
+                          >
+                            {c}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                {checked && op.id === 'normalize_columns' && (
+                  <label className="flex items-center gap-1.5 text-ink-muted cursor-pointer">
+                    <input type="checkbox" checked={snakeCase} onChange={(e) => { setSnakeCase(e.target.checked); setPreview(null) }} className="accent-primary" />
+                    Convertir a snake_case
+                  </label>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Multi-column type conversion */}
+      <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display font-semibold text-sm text-ink inline-flex items-center gap-1.5">
+            B. Conversión de tipos (multi-columna)
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] text-ink-muted cursor-help" title="flag (_raw_invalid): deja vacío pero guarda copia del valor original. coerce: deja vacío sin copia. report: solo avisa sin modificar.">?</span>
+          </h3>
+          <button
+            type="button"
+            onClick={() => {
+              setPreview(null)
+              setConvertRules((prev) => [...prev, { column: columns[0] ?? '', target_type: 'numeric', dayfirst: false, on_error: 'flag' }])
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-xs font-semibold cursor-pointer"
+          >
+            <Plus size={13} /> Agregar columna
+          </button>
+        </div>
+        {guidedMode && (
+          <p className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2.5 leading-relaxed">
+            Los números deben ser numéricos (sumas/promedios) y las fechas deben ser fechas (orden cronológico).
+            Ante fechas ambiguas como <code className="font-mono">01/02/2024</code>, elige explícitamente <code className="font-mono">DD/MM/YYYY</code>, <code className="font-mono">MM/DD/YYYY</code> o <code className="font-mono">ISO YYYY-MM-DD</code>.
+            Estrategias: <strong>flag</strong> (<code className="font-mono">_raw_invalid</code> guarda copia del valor original), <strong>coerce</strong> (deja vacío sin copia) y <strong>report</strong> (solo avisa).
+          </p>
+        )}
+        {convertRules.length === 0 ? (
+          <p className="text-xs text-ink-muted">Sin conversiones configuradas.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {convertRules.map((rule, idx) => (
+              <div key={idx} className="flex flex-wrap items-center gap-2 text-xs">
+                <select value={rule.column} onChange={(e) => { const n = [...convertRules]; n[idx] = { ...rule, column: e.target.value }; setConvertRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 font-mono">
+                  {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={rule.target_type} onChange={(e) => { const n = [...convertRules]; n[idx] = { ...rule, target_type: e.target.value as ConvertRule['target_type'] }; setConvertRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1">
+                  <option value="numeric">Numérico</option>
+                  <option value="datetime">Fecha</option>
+                  <option value="boolean">Booleano</option>
+                  <option value="text">Texto</option>
+                </select>
+                {rule.target_type === 'datetime' && (
+                  <select
+                    value={rule.dayfirst ? 'dmy' : 'mdy'}
+                    onChange={(e) => {
+                      const n = [...convertRules]
+                      n[idx] = { ...rule, dayfirst: e.target.value === 'dmy' }
+                      setConvertRules(n)
+                      setPreview(null)
+                    }}
+                    className="rounded border border-border bg-surface-low px-2 py-1 text-xs"
+                  >
+                    <option value="dmy">DD/MM/YYYY</option>
+                    <option value="mdy">MM/DD/YYYY</option>
+                    <option value="iso">ISO YYYY-MM-DD</option>
+                  </select>
+                )}
+                <select value={rule.on_error} onChange={(e) => { const n = [...convertRules]; n[idx] = { ...rule, on_error: e.target.value as ConvertRule['on_error'] }; setConvertRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1">
+                  <option value="flag">Nulo + bandera (_raw_invalid)</option>
+                  <option value="coerce">Convertir a nulo</option>
+                  <option value="report">Solo reportar</option>
+                </select>
+                <button type="button" onClick={() => { setConvertRules((prev) => prev.filter((_, i) => i !== idx)); setPreview(null) }} className="p-1 text-ink-muted hover:text-error cursor-pointer" title="Quitar regla">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Missing values & Deduplication */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display font-semibold text-sm text-ink">C. Manejo de faltantes</h3>
+            <button
+              type="button"
+              onClick={() => {
+                setPreview(null)
+                setMissingRules((prev) => [...prev, { column: columns[0] ?? '', strategy: 'indicator', constant_value: '' }])
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-xs font-semibold cursor-pointer"
+            >
+              <Plus size={13} /> Agregar
+            </button>
+          </div>
+          <p className="text-[11px] text-ink-muted">
+            El % de nulos por sí solo no decide la estrategia: considera el mecanismo de ausencia (<code className="font-mono">MCAR/MAR/MNAR</code>).
+          </p>
+          {guidedMode && (
+            <details className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2">
+              <summary className="cursor-pointer font-semibold text-ink">Guía rápida: ¿Indicador, Mediana, Promedio o Moda?</summary>
+              <ul className="mt-1.5 space-y-1 list-disc pl-4">
+                <li><strong>Indicador (<code className="font-mono">_is_missing</code>):</strong> crea una bandera Sí/No sin inventar datos; útil si la ausencia tiene significado propio.</li>
+                <li><strong>Mediana vs Promedio vs Moda:</strong> mediana para datos con valores extremos; promedio para distribuciones simétricas; moda para categorías.</li>
+                <li><strong>MCAR:</strong> falta al azar total. <strong>MAR:</strong> depende de otra columna. <strong>MNAR:</strong> falta por su propio valor.</li>
+              </ul>
+            </details>
+          )}
+          {missingRules.map((rule, idx) => (
+            <div key={idx} className="flex flex-wrap items-center gap-2 text-xs">
+              <select value={rule.column} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, column: e.target.value }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 font-mono">
+                {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={rule.strategy} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, strategy: e.target.value as MissingRule['strategy'] }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1">
+                <option value="indicator">Indicador (_is_missing)</option>
+                <option value="median">Imputar mediana</option>
+                <option value="mean">Imputar media</option>
+                <option value="mode">Imputar moda</option>
+                <option value="constant">Valor constante</option>
+                <option value="drop_rows">Eliminar filas con nulo</option>
+                <option value="drop_column">Excluir columna</option>
+              </select>
+              {rule.strategy === 'constant' && (
+                <input type="text" placeholder="Valor" value={rule.constant_value} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, constant_value: e.target.value }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 w-24 text-xs" />
+              )}
+              <button type="button" onClick={() => { setMissingRules((prev) => prev.filter((_, i) => i !== idx)); setPreview(null) }} className="p-1 text-ink-muted hover:text-error cursor-pointer">
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
+          <h3 className="font-display font-semibold text-sm text-ink">D. Deduplicación y columnas constantes</h3>
+          {guidedMode && (
+            <p className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2 leading-relaxed">
+              <strong>drop_duplicates</strong> quita filas 100% idénticas para no duplicar métricas.{' '}
+              <strong>flag_duplicate_keys</strong> marca posibles duplicados sin borrarlos.{' '}
+              <strong>drop_constant_columns</strong> excluye columnas de un solo valor (consérvalas si luego unirás archivos).
+            </p>
+          )}
+          <label className="flex items-start gap-2 text-xs cursor-pointer">
+            <input type="checkbox" checked={dropDuplicates} onChange={(e) => { setDropDuplicates(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
+            <span>
+              <span className="font-semibold text-ink block">Eliminar filas duplicadas exactas</span>
+              <span className="font-mono text-[10px] text-primary">drop_duplicates</span>
+            </span>
+          </label>
+          {dropDuplicates && (
+            <select value={dupKeep} onChange={(e) => { setDupKeep(e.target.value as 'first' | 'last' | 'none'); setPreview(null) }} className="self-start rounded border border-border bg-surface-low px-2 py-1 text-xs">
+              <option value="first">Conservar primera (first)</option>
+              <option value="last">Conservar última (last)</option>
+              <option value="none">Eliminar todas las copias</option>
+            </select>
+          )}
+          <label className="flex items-start gap-2 text-xs cursor-pointer pt-2 border-t border-border">
+            <input type="checkbox" checked={dropConstantColumns} onChange={(e) => { setDropConstantColumns(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
+            <span>
+              <span className="font-semibold text-ink block">Excluir columnas sin varianza (opcional)</span>
+              <span className="font-mono text-[10px] text-primary">drop_constant_columns</span>
+            </span>
+          </label>
+          {availableKeySubsets.length > 0 && (
+            <div className="pt-2 border-t border-border flex flex-col gap-1.5 text-xs">
+              <span className="font-semibold text-ink">Marcar posibles claves duplicadas <span className="font-mono text-[10px] text-primary">flag_duplicate_keys</span></span>
+              <div className="flex flex-wrap gap-1.5">
+                {availableKeySubsets.map((sub, idx) => {
+                  const label = sub.join(' + ')
+                  const active = flagKeySubsets.some((s) => s.join('+') === sub.join('+'))
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setPreview(null)
+                        setFlagKeySubsets((prev) =>
+                          active ? prev.filter((s) => s.join('+') !== sub.join('+')) : [...prev, sub]
+                        )
+                      }}
+                      className={`px-2 py-0.5 rounded-full font-mono text-[10px] border cursor-pointer ${active ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink-muted border-border'}`}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Preview action bar */}
+      <div className="flex items-center justify-end gap-3">
+        <button
+          type="button"
+          disabled={loading}
+          onClick={runPreview}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
+        >
+          {loading && <Loader2 size={15} className="animate-spin" />}
+          ▶ Probar limpieza (sin guardar)
+        </button>
+      </div>
+
+      {/* Enriched Preview */}
+      {preview && (
+        <div className="bg-surface border border-border rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-semibold text-base text-ink">2. Vista previa (Antes / Después)</h2>
+              <p className="text-xs text-ink-muted">
+                Columnas auxiliares de auditoría excluidas del puntaje. Si Completitud baja al pasar un texto inválido a nulo, refleja mayor transparencia.
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded bg-secondary-container text-on-secondary-container font-mono text-xs font-semibold tabular-nums">
+              Score: {preview.score_before.toFixed(1)} → {preview.score_after.toFixed(1)} ({preview.delta_score >= 0 ? '+' : ''}{preview.delta_score.toFixed(1)})
+            </span>
+          </div>
+
+          {/* 4 Dimensions */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-border bg-surface-low text-xs font-mono tabular-nums">
+            {[
+              ['Completitud', 'Celdas con datos presentes', preview.dimensions_before.completeness, preview.dimensions_after.completeness],
+              ['Unicidad', 'Filas sin duplicados exactos', preview.dimensions_before.uniqueness, preview.dimensions_after.uniqueness],
+              ['Validez', 'Valores con tipo correcto', preview.dimensions_before.validity, preview.dimensions_after.validity],
+              ['Consistencia', 'Formato y texto uniforme', preview.dimensions_before.consistency, preview.dimensions_after.consistency],
+            ].map(([label, note, b, a]) => (
+              <div key={String(label)} className="bg-surface border border-border rounded p-2.5">
+                <div className="text-ink-muted font-sans font-semibold">{label}</div>
+                <div className="text-[10px] font-sans text-ink-muted mb-1">{note}</div>
+                <div className="text-ink">{Number(b).toFixed(1)}% → <strong>{Number(a).toFixed(1)}%</strong></div>
+              </div>
+            ))}
+          </div>
+
+          {/* Counters */}
+          <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+            <span>Incidencias: <strong>{preview.findings_before} → {preview.findings_after}</strong></span>
+            <span>
+              Filas eliminadas: <strong>{preview.rows_removed}</strong>
+              {preview.removed_row_indices && preview.removed_row_indices.length > 0 && (
+                <span className="text-ink-muted ml-1">
+                  (índices: {preview.removed_row_indices.join(', ')})
+                </span>
+              )}
+            </span>
+            <span>Celdas modificadas: <strong>{preview.cells_changed}</strong></span>
+            {preview.columns_added.length > 0 && (
+              <span className="text-secondary cursor-help underline decoration-dotted" title={preview.columns_added.join(', ')}>
+                +{preview.columns_added.length} cols auditoría
+              </span>
+            )}
+            {preview.columns_removed.length > 0 && <span className="text-warning">-{preview.columns_removed.length} cols</span>}
+          </div>
+
+          {preview.remaining_findings.length > 0 && (
+            <details className="px-5 py-2.5 border-b border-border bg-surface-low text-xs">
+              <summary className="cursor-pointer font-semibold text-ink">
+                Ver {preview.remaining_findings.length} incidencias pendientes después de limpiar
+              </summary>
+              <ul className="mt-2 space-y-1 text-ink-muted font-mono">
+                {preview.remaining_findings.map((f, i) => (
+                  <li key={i}>[{f.severity}] {f.code} · {f.column} — <span className="font-sans">{f.description}</span></li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          {preview.diff_rows.length > 0 && (
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-surface-low border-b border-border text-ink-muted font-semibold sticky top-0">
+                  <tr>
+                    <th className="px-4 py-2 w-16">Fila</th>
+                    <th className="px-4 py-2 w-36">Columna</th>
+                    <th className="px-4 py-2">Antes</th>
+                    <th className="px-4 py-2">Después</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border font-mono">
+                  {preview.diff_rows.flatMap((row) =>
+                    row.changes.map((ch, i) => (
+                      <tr key={`${row.row_index}-${ch.column}-${i}`}>
+                        <td className="px-4 py-1.5 text-ink-muted tabular-nums">{row.row_index}</td>
+                        <td className="px-4 py-1.5 text-ink">{ch.column}</td>
+                        <td className="px-4 py-1.5 bg-error-container/40 text-on-error-container line-through">{showSpaces(ch.before) || '∅'}</td>
+                        <td className="px-4 py-1.5 bg-success-container/50 text-on-success-container">{showSpaces(ch.after) || '∅'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="px-5 py-3 bg-surface-low border-t border-border flex justify-end gap-2">
+            <button type="button" onClick={() => setPreview(null)} className="px-3.5 py-2 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer">
+              Deshacer / Editar reglas
+            </button>
+            <button type="button" disabled={loading} onClick={runApply} className="px-4 py-2 rounded-md bg-primary text-white text-xs font-semibold hover:bg-primary-hover cursor-pointer">
+              ✓ Guardar copia limpia
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Live reproducible code */}
+      <details className="bg-surface border border-border rounded-lg overflow-hidden">
+        <summary className="px-5 py-3.5 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
+          <span>3. Código reproducible y auditoría técnica</span>
+          <span className="text-xs font-normal text-ink-muted">Sincronizado con el backend</span>
+        </summary>
+        <div className="px-5 pb-5 pt-2 border-t border-border flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setCodeTab('python')} className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${codeTab === 'python' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
+                Script Python (.py)
+              </button>
+              <button type="button" onClick={() => setCodeTab('json')} className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${codeTab === 'json' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
+                Plan JSON
+              </button>
+            </div>
+            <button type="button" onClick={downloadScript} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer">
+              <Download size={13} /> Descargar .py
+            </button>
+          </div>
+          <pre className="rounded-md border border-border bg-surface-low p-3 font-mono text-[11px] text-ink overflow-x-auto max-h-64">
+{codeTab === 'python' ? script : JSON.stringify(buildPayload(), null, 2)}
+          </pre>
+        </div>
+      </details>
+    </div>
+  )
+}

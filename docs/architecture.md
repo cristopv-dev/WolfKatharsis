@@ -259,15 +259,23 @@ Run: `python -m pytest -q`.
 - Comparisons require the same content hash or the same file/sheet with different content; unrelated datasets are rejected rather than compared as evolution.
 - No distributed/cluster processing or streaming for very large inputs.
 
-## 15. Starter executable
+## 15. Single executable (`DQT.exe`)
 
-`IniciarDQT.py` / `IniciarDQT.exe` is a small PyInstaller launcher, not a bundled application. It verifies the project virtualenv, starts Streamlit on a free localhost port, waits for `/_stcore/health`, opens the default browser, and terminates the child server when the launcher exits. Keep the exe with `app.py` and `.venv`. Rebuild with `build_exe.bat` after installing PyInstaller. The launcher was verified with `--check` and by starting the real server and receiving HTTP 200 on the health endpoint and index. Actual default-browser launching was not manually verified in this environment.
+`DQT.exe` is the official distribution executable — a PyInstaller onefile build containing the Python runtime, Streamlit, the engine and `app.py`. It replaces the two previous launchers: the lightweight `IniciarDQT.exe` (a starter requiring the project folder and `.venv`) and the earlier portable build (`DQT_Portable.exe`), which are no longer distributed.
 
-## 16. Portable single executable
+It does not need `.venv`, the source folders or a Python installation. Double-click it from anywhere: it starts Streamlit bound to `127.0.0.1` on a free localhost port, waits for `/_stcore/health` (up to 60 s) and only then opens the default browser. Closing the console (or Ctrl+C) stops the server and no background processes remain. Startup was measured at ~16 s (onefile extraction varies ~15-48 s depending on disk/antivirus).
 
-`DQT_Portable.exe` is a PyInstaller onefile build containing the Python runtime, Streamlit, the engine and `app.py`. It was tested with `.venv` hidden: it started, served HTTP 200 on `/_stcore/health` and `/`, and `--check` reported `frozen: True` with the project root next to the exe. Reports/history are written next to the exe.
+Storage separation (handled by `src/dqt/config.py`):
 
-The build is about 102 MB. Final startup measured about 15.6 s; earlier runs took 39-48 s because onefile extracts the bundle to temp and antivirus can scan the files. An `--onedir` build (about 256 MB folder, not a single exe) started in about 1.3 s. The portable build opens the default browser and is not a native desktop window. Rebuild with `build_portable.bat`.
+- **Default (per-user):** data and reports go to `%LOCALAPPDATA%\DQT`.
+- **Portable (`--portable`):** data goes to a `.data/` folder next to the executable — the real executable directory, never PyInstaller's temporary `_MEIPASS` extraction directory.
+- `DQT_DATA_DIR` / `DQT_REPORTS_DIR` environment variables take precedence when set explicitly; `--portable` overrides them to the executable folder.
+
+Entry point and build:
+
+- `dqt_entry.py` is the single PyInstaller entry point. Modes: `DQT.exe` (UI, per-user), `--portable` (UI, storage next to exe), `--cli [args]` (delegates to the DQT CLI), `--check` (frozen environment and storage diagnostic), `--no-browser`, `--port N`.
+- `build_dqt.bat` builds the onefile executable (`--collect-all dqt/pandas/openpyxl/streamlit/altair`, embeds `app.py`), copies `dist\DQT.exe` to the project root, and writes `build_info.txt` (build timestamp + source commit) for traceability.
+- Verified by `DQT.exe --check`, real server startup with HTTP 200 on `/_stcore/health`, CLI delegation (`--cli --help`, `--cli analyze`), per-user and portable storage persistence, and clean shutdown with no orphan processes.
 
 ## 17. Interface design system
 

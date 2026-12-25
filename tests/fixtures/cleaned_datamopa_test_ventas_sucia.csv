@@ -1,0 +1,14 @@
+﻿DATAMOPA TEST — VENTAS Y E-COMMERCE (SUCIA),Column_2,Column_3,Column_4,Column_5,Column_6,Column_7,Column_8,Column_9
+"Dataset sintético con rangos inválidos, monedas mixtas, comas RFC-4180, duplicados y ciudades sin normalizar",,,,,,,,
+,,,,,,,,
+order_id,customer_email,product_sku,amount_clp,discount_pct,order_date,channel,order_status,shipping_city
+ORD-1001,cliente1@mail.cl,SKU-A1,"45,990",10,2026-11-01,web,paid,Providencia
+ord-1002,cliente2@mail,sku_a2,"-15,000",120,01/11/2026,WEB,PAGADO,santiago 
+ORD-1003,  cliente3@mail.cl ,SKU-B9,"120,500.50",-5,2026-02-30,mobile_app,refunded,Las Condes
+ORD-1003,cliente3@mail.cl,SKU-B9,"120,500.50",-5,2026-02-30,mobile_app,refunded,Las Condes
+ORD-1004,sin-correo,N/A,N/A,NULL,2026/13/01,POS,pending,Ñuñoa
+ORD-1005,cliente5@mail.cl,SKU-C3,"89.990,00",15%,2026-10-15,marketplace,Completed,Valparaíso
+ORD-1006,cliente6@mail.cl,SKU-D1,0,0,2026-09-12,web,cancelled,NULL
+ORD-1007,cliente7@mail.cl,SKU-E4,9999999999,50,invalid,Tienda Física,shipped,Concepción
+ORD-1008,cliente8@mail.cl,SKU-F2,"18,500",25,2026-12-25,web,paid,  Viña del Mar
+ORD-1009,,SKU-G7,"32,400",N/A,2026-08-19,app,PAID,Temuco
