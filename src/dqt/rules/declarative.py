@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 # ---------------------------------------------------------------------------
 # Schema loading
@@ -158,23 +158,24 @@ def apply_rules(
     schema: dict[str, Any],
     *,
     missing_extra: tuple[str, ...] = (),
+    quarantine_mode: Literal["audit", "extract"] = "audit",
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Apply all schema rules to *frame*.
 
-    Returns a new frame (catalog mappings, range flags, format conversions,
-    dedup by normalized key) and a quarantine list with
+    Returns a new frame and a quarantine list with
     {row, column, value, rule, severity} entries. Never mutates ``frame``.
 
-    Note: The "quarantine" list is an audit log of errors, not a mechanism to
-    remove rows. Rows with format/range errors are kept in the output for
-    transparency and re-production purposes. Runners should interpret this
-    as a quality signal, not a deletion directive.
+    quarantine_mode:
+      - "audit" (default): rows kept in main output, errors logged in quarantine list.
+      - "extract": rows with format/range errors are removed from main output
+        and collected into quarantine.
     """
     import pandas as pd
 
     data = frame.copy()
     quarantine: list[dict[str, Any]] = []
     rules: dict[str, Any] = schema.get("rules", {})
+    rows_to_extract: set[int] = set()
 
     def _note(row: int, column: str, value: Any, rule: str, severity: str) -> None:
         quarantine.append(
@@ -206,22 +207,26 @@ def apply_rules(
             else:
                 _note(idx, column, raw, f"catalog:{column}", "error")
 
-    # 2. Formats (email, phone) — note invalid in quarantine list
+    # 2. Formats (email, phone)
     formats: dict[str, Any] = rules.get("formats", {}) or {}
     for column, fmt in formats.items():
         if column not in data.columns:
             continue
         kind = fmt.get("type")
-        on_error = fmt.get("on_error", "note")
         for idx, raw in data[column].items():
             if is_missing_value(raw, missing_extra):
                 continue
+            is_err = False
             if kind == "email" and not is_valid_email(raw):
                 _note(idx, column, raw, "format:email", "error")
+                is_err = True
             elif kind == "phone" and not is_valid_phone(raw):
                 _note(idx, column, raw, "format:phone", "error")
+                is_err = True
+            if is_err and quarantine_mode == "extract":
+                rows_to_extract.add(idx)
 
-    # 3. Ranges (min/max) — note out-of-range/parse errors in quarantine
+    # 3. Ranges (min/max)
     ranges: dict[str, Any] = rules.get("ranges", {}) or {}
     for column, spec in ranges.items():
         if column not in data.columns:
@@ -233,14 +238,21 @@ def apply_rules(
             parsed = parse_money(raw, currency=spec.get("currency"))
             if parsed is None:
                 _note(idx, column, raw, "range:parse", "error")
+                if quarantine_mode == "extract":
+                    rows_to_extract.add(idx)
                 continue
             lo, hi = spec.get("min"), spec.get("max")
             out = (lo is not None and parsed < lo) or (hi is not None and parsed > hi)
             if out:
                 if how == "quarantine":
                     _note(idx, column, raw, "range:out", "error")
+                    if quarantine_mode == "extract":
+                        rows_to_extract.add(idx)
 
-    # 4. Numeric coercion for declared numeric columns (from ranges/catalogs money)
+    if quarantine_mode == "extract" and rows_to_extract:
+        data = data.drop(index=list(rows_to_extract)).copy()
+
+    # 4. Numeric coercion for declared numeric columns
     numeric_specs: dict[str, Any] = schema.get("numeric_columns", {}) or {}
     for column, spec in numeric_specs.items():
         if column not in data.columns:
@@ -258,9 +270,7 @@ def apply_rules(
                 parsed_col.append(parsed)
         data[column] = parsed_col
 
-    # 5. Duplicates by normalized key (deterministic keep policy).
-    # ``normalize``: "casefold" (default, ORD-1003 == ord-1003) or "none"
-    # (exact match only — domains where case is significant).
+    # 5. Duplicates by normalized key
     dup_spec: dict[str, Any] = rules.get("dedup", {}) or {}
     if dup_spec.get("enabled") and dup_spec.get("key_columns"):
         keys = [c for c in dup_spec["key_columns"] if c in data.columns]
@@ -277,7 +287,7 @@ def apply_rules(
                     ],
                     index=data.index,
                 )
-            else:  # "casefold" default
+            else:
                 data[temp_key] = pd.Series(
                     [
                         str(tuple(data.at[i, c] for c in keys)).strip().lower()
@@ -298,20 +308,13 @@ def apply_rules(
                 )
             data = data.loc[~drop_rows].copy()
             data = data.drop(columns=[temp_key])
-            data["__dqt_dedup_removed__"] = before - len(data)
-            if "__dqt_dedup_removed__" in data.columns:
-                removed = int(data.pop("__dqt_dedup_removed__").iloc[0]) if len(data) else 0
 
     data = data.reset_index(drop=True)
     return data, quarantine
 
 
 def plan_with_schema(plan: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of *plan* with the versioned declarative schema attached.
-
-    Used by API/CLI entry points so dry-run previews, downloads and the
-    generated script all carry the same rules contract.
-    """
+    """Return a copy of *plan* with the versioned declarative schema attached."""
     merged = dict(plan)
     merged["declarative"] = load_rules_schema()
     return merged

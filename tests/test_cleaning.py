@@ -669,3 +669,23 @@ def test_schema_driven_dedup_email_range_e2e(tmp_path) -> None:
         "dry-run and .py diverge on RRHH E2E fixture"
     )
     assert (script_df["emp_id"].str.upper() == "EMP-003").sum() == 1
+
+
+def test_quarantine_mode_extract() -> None:
+    """quarantine_mode='extract' removes rows with format/range errors from main output."""
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    schema = load_rules_schema()
+    df = pd.DataFrame({
+        "invoice_id": ["FAC-1", "FAC-2", "FAC-3"],
+        "email": ["valid@test.com", "invalid@@test.com", "other@test.com"],
+        "gross_amount": ["1000", "-500", "2000"],
+    })
+    # Default mode ("audit"): rows kept
+    out_audit, q_audit = apply_rules(df, schema, quarantine_mode="audit")
+    assert len(out_audit) == 3
+
+    # Extract mode ("extract"): row 1 (invalid email, negative gross_amount) removed
+    out_extract, q_extract = apply_rules(df, schema, quarantine_mode="extract")
+    assert len(out_extract) == 2
+    assert "FAC-2" not in out_extract["invoice_id"].values
