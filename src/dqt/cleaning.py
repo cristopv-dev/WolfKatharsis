@@ -255,8 +255,10 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         col = finding.column
 
         if code == "FORMAT_INCONSISTENCIES" and col and col in columns:
-            desc_lower = (finding.description + " " + finding.explanation).lower()
-            if "mayúsc" in desc_lower or "minúsc" in desc_lower or "case" in desc_lower:
+            # Use description ONLY (not explanation, which always mentions
+            # "mayúsculas/minúsculas" even for numeric-only inconsistencies).
+            desc_lower = finding.description.lower()
+            if "mayusculas" in desc_lower or "case" in desc_lower:
                 if col in bool_like_cols or _looks_like_email_or_code(col):
                     if col not in case_excluded_cols:
                         case_excluded_cols.append(col)
@@ -565,6 +567,182 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
             "reason": f"Desactivada por defecto: {', '.join(constant_cols)} tiene un solo valor, pero se conserva por seguridad si se unirá con otros archivos.",
         })
 
+    # ------------------------------------------------------------------
+    # Schema-driven rules (from schema.json v1.1.0)
+    # These are NOT heuristic/evidence-based; they come from the versioned
+    # declarative schema and are applied by apply_rules() in the pipeline.
+    # We surface them here so the UI can show "these rules also apply".
+    # ------------------------------------------------------------------
+    schema_rules_applied: list[dict[str, Any]] = []
+    schema_skipped: list[dict[str, str]] = []
+
+    try:
+        from .rules.declarative import load_rules_schema as _load_schema, parse_money as _parse_money, is_valid_email as _is_valid_email, is_valid_phone as _is_valid_phone
+        from .rules.declarative import is_missing_value as _schema_missing
+
+        _schema = _load_schema()
+        _rules = _schema.get("rules", {})
+
+        # --- Numeric conversion: add schema-declared numeric columns to convert_rules ---
+        _numeric_cols_spec = _schema.get("numeric_columns", {})
+        for _ncol, _nspec in _numeric_cols_spec.items():
+            if _ncol not in columns:
+                continue
+            # Only add if the column is text/object and not already in convert_rules
+            _is_text = (
+                pd.api.types.is_string_dtype(frame[_ncol])
+                or frame[_ncol].dtype == object
+            )
+            _already = any(
+                cr.get("column") == _ncol and cr.get("target_type") == "numeric"
+                for cr in convert_rules
+            )
+            if _is_text and not _already:
+                convert_rules.append({
+                    "column": _ncol,
+                    "target_type": "numeric",
+                    "dayfirst": False,
+                    "on_error": "flag",
+                })
+                recommendations.append({
+                    "order": order,
+                    "rule_id": f"convert_types:{_ncol}",
+                    "columns": [_ncol],
+                    "evidence": f"El schema v1.1.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
+                    "samples": [],
+                    "why": f"Regla del schema declarativo ({_nspec.get('rule', 'numeric')}). El motor la aplica antes de rangos/dedup.",
+                    "caution": "Valores no parseables quedan en " + f"{_ncol}_raw_invalid",
+                })
+                order += 1
+                schema_rules_applied.append({
+                    "rule": f"numeric:{_ncol}",
+                    "column": _ncol,
+                    "source": "schema.json",
+                    "evidence": "declarado en numeric_columns",
+                })
+
+        # --- Ranges: check for out-of-range values ---
+        _ranges_spec = _rules.get("ranges", {})
+        for _rcol, _rspec in _ranges_spec.items():
+            if _rcol not in columns:
+                continue
+            _min = _rspec.get("min")
+            _max = _rspec.get("max")
+            _cur = _rspec.get("currency")
+            out_of_range_samples: list[str] = []
+            out_of_range_count = 0
+            for idx, raw in frame[_rcol].items():
+                if _schema_missing(raw):
+                    continue
+                parsed = _parse_money(raw, currency=_cur)
+                if parsed is None:
+                    continue  # parse error, will be quarantined separately
+                if (_min is not None and parsed < _min) or (_max is not None and parsed > _max):
+                    out_of_range_count += 1
+                    s = _viz_sample(str(raw))
+                    if len(out_of_range_samples) < 3 and s not in out_of_range_samples:
+                        out_of_range_samples.append(s)
+            if out_of_range_count:
+                recommendations.append({
+                    "order": order,
+                    "rule_id": f"range_out:{_rcol}",
+                    "columns": [_rcol],
+                    "evidence": f"{_pl(out_of_range_count, 'valor fuera de rango', 'valores fuera de rango')} en «{_rcol}» (min={_min}, max={_max or '∞'})",
+                    "samples": out_of_range_samples,
+                    "why": f"El schema v1.1.0 define rango para «{_rcol}» con on_error={_rspec.get('on_error', 'quarantine')}; los valores fuera de rango van a cuarentena.",
+                    "caution": None,
+                })
+                order += 1
+                schema_rules_applied.append({
+                    "rule": f"range:{_rcol}",
+                    "column": _rcol,
+                    "source": "schema.json",
+                    "evidence": f"{out_of_range_count} valor(es) fuera de rango",
+                })
+
+        # --- Formats: check for invalid emails/phones ---
+        _formats_spec = _rules.get("formats", {})
+        for _fcol, _fspec in _formats_spec.items():
+            if _fcol not in columns:
+                continue
+            _ftype = _fspec.get("type")
+            bad_samples: list[str] = []
+            bad_count = 0
+            for idx, raw in frame[_fcol].items():
+                if _schema_missing(raw):
+                    continue
+                if _ftype == "email" and not _is_valid_email(raw):
+                    bad_count += 1
+                    s = _viz_sample(str(raw))
+                    if len(bad_samples) < 3 and s not in bad_samples:
+                        bad_samples.append(s)
+                elif _ftype == "phone" and not _is_valid_phone(raw):
+                    bad_count += 1
+                    s = _viz_sample(str(raw))
+                    if len(bad_samples) < 3 and s not in bad_samples:
+                        bad_samples.append(s)
+            if bad_count:
+                recommendations.append({
+                    "order": order,
+                    "rule_id": f"format:{_fcol}",
+                    "columns": [_fcol],
+                    "evidence": f"{_pl(bad_count, 'valor inválido', 'valores inválidos')} de formato «{_ftype}» en «{_fcol}»",
+                    "samples": bad_samples,
+                    "why": f"El schema v1.1.0 define validación de {_ftype} para «{_fcol}»; los valores inválidos van a cuarentena.",
+                    "caution": None,
+                })
+                order += 1
+                schema_rules_applied.append({
+                    "rule": f"format:{_fcol}",
+                    "column": _fcol,
+                    "source": "schema.json",
+                    "evidence": f"{bad_count} valor(es) inválido(s)",
+                })
+
+        # --- Dedup: case-folded duplicate check on schema key columns ---
+        _dedup_spec = _rules.get("dedup", {})
+        if _dedup_spec.get("enabled"):
+            _dedup_keys = _dedup_spec.get("key_columns", [])
+            _dedup_normalize = str(_dedup_spec.get("normalize", "casefold")).lower()
+            _existing_keys = [k for k in _dedup_keys if k in columns]
+            for _dk in _existing_keys:
+                if _dedup_normalize == "casefold":
+                    folded = frame[_dk].dropna().astype(str).str.strip().str.casefold()
+                else:
+                    folded = frame[_dk].dropna().astype(str).str.strip()
+                dup_folded = int(folded.duplicated(keep="first").sum())
+                if dup_folded:
+                    _dup_samples: list[str] = []
+                    _seen: set[str] = set()
+                    for v in folded:
+                        if v not in _seen:
+                            _seen.add(v)
+                            _dup_samples.append(_viz_sample(str(v)))
+                            if len(_dup_samples) >= 3:
+                                break
+                    # Add to flag_key_subsets if not already there
+                    if [_dk] not in flag_key_subsets:
+                        flag_key_subsets.append([_dk])
+                    recommendations.append({
+                        "order": order,
+                        "rule_id": f"dedup:{_dk}",
+                        "columns": [_dk],
+                        "evidence": f"{_pl(dup_folded, 'duplicado casefold', 'duplicados casefold')} en «{_dk}» (normalización: {_dedup_normalize})",
+                        "samples": _dup_samples,
+                        "why": f"El schema v1.1.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
+                        "caution": None,
+                    })
+                    order += 1
+                    schema_rules_applied.append({
+                        "rule": f"dedup:{_dk}",
+                        "column": _dk,
+                        "source": "schema.json",
+                        "evidence": f"{dup_folded} duplicado(s) casefold",
+                    })
+    except Exception:
+        # Schema loading failed — degrade gracefully, skip schema rules
+        pass
+
     if not recommendations:
         plan_summary = (
             f"El archivo «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) "
@@ -595,6 +773,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         "plan_summary": plan_summary,
         "recommendations": recommendations,
         "skipped_rules": skipped_rules,
+        "schema_rules_applied": schema_rules_applied,
     }
 
 

@@ -222,6 +222,7 @@ import pytest
 _FIXTURES = Path(__file__).parent / "fixtures"
 _XLSX_RRHH = _FIXTURES / "datamopa_test_rrhh_sucia.xlsx"
 _XLSX_VENTAS = _FIXTURES / "datamopa_test_ventas_sucia.xlsx"
+_XLSX_RRHH_E2E = _FIXTURES / "datamopa_benchmark_rrhh_e2e_sucia.xlsx"
 _CSV_RRHH = _FIXTURES / "cleaned_datamopa_test_rrhh_sucia.csv"
 _CSV_VENTAS = _FIXTURES / "cleaned_datamopa_test_ventas_sucia.csv"
 
@@ -550,3 +551,121 @@ def test_currency_catalog_and_new_ranges_in_schema() -> None:
     cur = out["currency"].tolist()
     assert cur == ["CLP", "USD"], cur
     assert any(str(e.get("rule")) == "range:out" and e.get("column") == "gross_amount" for e in q), q
+
+
+# ---------------------------------------------------------------------------
+# E2E tests: RRHH E2E fixture with schema-driven plan generation
+# (bugs: standardize_case contradiction, missing email/range/dedup detection)
+# ---------------------------------------------------------------------------
+
+def test_standardize_case_does_not_corrupt_numeric_columns() -> None:
+    """BUG fix: FORMAT_INCONSISTENCIES on salary_usd (numeros only) must NOT
+    put it in case_cols. The explanation text always mentions 'mayúsculas/minúsculas'
+    but the description correctly says '(numeros)' — only 'mayusculas' in description
+    should trigger case_cols membership."""
+    from dqt.ingestion import read_table
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import suggest_plan_from_result
+
+    ds = read_table(
+        str(_XLSX_RRHH_E2E), file_name=_XLSX_RRHH_E2E.name,
+    )
+    result = analyze_dataset(ds)
+    plan = suggest_plan_from_result(result, ds.frame)
+    case_cols = plan.get("case_columns", [])
+    # salary_usd has FORMAT_INCONSISTENCIES with 'numeros' masks only
+    # → must NOT appear in case_columns
+    assert "salary_usd" not in case_cols, (
+        f"salary_usd should not be in case_columns; got: {case_cols}"
+    )
+    # department has 'mayusculas' inconsistency (eng/Engineering)
+    # → SHOULD appear in case_columns
+    assert "department" in case_cols, f"department should be in case_columns; got: {case_cols}"
+    # emp_id has case variants (EMP-003 / emp-003)
+    # → SHOULD appear in case_columns
+    assert "emp_id" in case_cols, f"emp_id should be in case_columns; got: {case_cols}"
+    # The recommendation evidence must NOT say "0 grupos con variantes en salary_usd"
+    std_rec = next(
+        (r for r in plan["recommendations"] if r["rule_id"] == "standardize_case"), None
+    )
+    assert std_rec is not None
+    assert "salary_usd" not in std_rec["evidence"], (
+        f"standardize_case evidence must not mention salary_usd: {std_rec['evidence']}"
+    )
+
+
+def test_schema_rules_applied_surfaced_in_plan() -> None:
+    """BUG fix: schema-driven rules (dedup, ranges, formats) must be visible
+    in the plan output as 'schema_rules_applied', not buried in omitted_rules."""
+    from dqt.ingestion import read_table
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import suggest_plan_from_result
+
+    ds = read_table(str(_XLSX_RRHH_E2E), file_name=_XLSX_RRHH_E2E.name)
+    result = analyze_dataset(ds)
+    plan = suggest_plan_from_result(result, ds.frame)
+
+    applied = plan.get("schema_rules_applied", [])
+    applied_rules = {s["rule"] for s in applied}
+
+    # Dedup by emp_id (casefold duplicate EMP-003/emp-003)
+    assert any(r.startswith("dedup:emp_id") for r in applied_rules), (
+        f"dedup:emp_id should be in schema_rules_applied; got: {applied_rules}"
+    )
+
+    # Range: salary_usd min=0, -500 in E2E fixture
+    assert any(r.startswith("range:salary_usd") for r in applied_rules), (
+        f"range:salary_usd should be in schema_rules_applied; got: {applied_rules}"
+    )
+
+    # Formats: email inválidos
+    assert any(r.startswith("format:email") for r in applied_rules), (
+        f"format:email should be in schema_rules_applied; got: {applied_rules}"
+    )
+
+    # All entries must reference schema.json as source
+    for s in applied:
+        assert s["source"] == "schema.json", s
+
+
+def test_schema_driven_dedup_email_range_e2e(tmp_path) -> None:
+    """E2E: RRHH E2E fixture — dedup by emp_id, email validation, range check.
+    Verifies dry-run vs script parity with schema-driven rules."""
+    from dqt.ingestion import read_table
+    from dqt.application.analyze import analyze_dataset
+    from dqt.cleaning import suggest_plan_from_result, run_plan_on_copy
+    from dqt.rules.declarative import plan_with_schema
+
+    ds = read_table(str(_XLSX_RRHH_E2E), file_name=_XLSX_RRHH_E2E.name)
+    result = analyze_dataset(ds)
+    plan_base = suggest_plan_from_result(result, ds.frame)
+    plan_full = plan_with_schema(plan_base)
+
+    # --- Dedup: emp-003 must collapse (casefold, keep=first) ---
+    after, stats = run_plan_on_copy(ds.frame, plan_full)
+    emp_rows = [v for v in after["emp_id"].dropna() if str(v).upper() == "EMP-003"]
+    assert len(emp_rows) == 1, f"EMP-003 should have 1 row after dedup; got {len(emp_rows)}"
+    assert stats.get("declarative_applied") is True
+
+    # --- Range: salary_usd -500 must be in quarantine ---
+    q = stats.get("quarantine", [])
+    neg = [e for e in q if e["rule"] == "range:out" and e["column"] == "salary_usd"]
+    assert neg, f"salary_usd -500 must be quarantined; got: {q}"
+    assert any("-500" in e["value"] for e in neg), neg
+
+    # --- Email: invalid emails must be in quarantine ---
+    email_q = [e for e in q if e["rule"] == "format:email"]
+    assert email_q, f"invalid emails must be quarantined; got: {q}"
+    all_email_vals = {e["value"] for e in email_q}
+    assert any("@@" in v or "empresa" == v.split("@")[-1] for v in all_email_vals), (
+        f"invalid email (e.g. luis.soto@@empresa.cl) must be quarantined; got: {all_email_vals}"
+    )
+
+    # --- Script parity (dry-run == .py output) ---
+    proc, out_csv, q_csv = _run_generated_script(plan_full, _XLSX_RRHH_E2E, tmp_path, "rrhh_e2e")
+    assert proc.returncode == 0, proc.stderr[-500:]
+    script_df = pd.read_csv(out_csv, dtype=str, keep_default_na=False)
+    assert _frames_equal_after_norm(script_df, after), (
+        "dry-run and .py diverge on RRHH E2E fixture"
+    )
+    assert (script_df["emp_id"].str.upper() == "EMP-003").sum() == 1
