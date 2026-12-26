@@ -443,6 +443,7 @@ def test_dedup_normalize_casefold_vs_none():
 
         # Embedded runtime must produce the same result as the imported one.
         src = (
+            "from typing import Any, Literal\n"
             "import pandas as pd\n"
             + rules_runtime_source()
             + f"\nschema = {schema!r}\n"

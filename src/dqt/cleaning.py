@@ -458,7 +458,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 continue
             try:
                 if target == "numeric":
-                    float(str(raw).replace(",", "."))
+                    _parse_money_shared(raw)
                 elif target == "datetime":
                     _parse_strict_date(raw, dayfirst=True)
                     valid_date_count += 1
@@ -510,7 +510,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         strat_label = _MISSING_STRATEGY_LABELS_ES.get(rule["strategy"], rule["strategy"])
         extra_nulls = convert_bad_counts.get(col, 0)
         extra_note = (
-            f" Además, la conversión de tipos convertirá {_pl(extra_nulls, 'valor inválido adicional', 'valores inválidos adicionales')} en nulo."
+            f" Además, {_pl(extra_nulls, 'valor inválido adicional', 'valores inválidos adicionales')} que no pudieron convertir quedarán como nulos tras la bandera {col}_raw_invalid."
             if extra_nulls > 0
             else ""
         )
@@ -1092,6 +1092,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "  T: invalid type cells / total cells (weight 0.35)",
         "  C: format consistency cells / total cells (weight 0.10)",
         '"""',
+        "from typing import Any, Literal, Sequence",
         "import re",
         "import sys",
         "import unicodedata",
