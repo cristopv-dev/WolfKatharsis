@@ -113,6 +113,48 @@ def is_valid_phone(value: Any) -> bool:
     return 7 <= len(digits) <= 15
 
 
+def is_valid_phone_for_country(
+    value: Any,
+    country: Any,
+    country_rules: dict[str, Any] | None = None,
+) -> bool:
+    """Validate national phone length and international prefix when country is known."""
+    if value is None or is_missing_value(value):
+        return True
+    if country is None or is_missing_value(country):
+        return is_valid_phone(value)
+
+    country_token = str(country).strip().casefold()
+    rule = (country_rules or {}).get(country_token)
+    if rule is None:
+        return is_valid_phone(value)
+
+    calling_code = str(rule.get("calling_code", ""))
+    national_lengths = tuple(int(length) for length in rule.get("national_lengths", ()))
+    national_prefixes = tuple(
+        str(prefix) for prefix in rule.get("national_prefixes", ())
+    )
+    if not calling_code or not national_lengths:
+        raise ValueError(f"Regla telefónica incompleta para el país {country_token!r}.")
+    raw = str(value).strip()
+    international = raw.startswith("+") or raw.startswith("00")
+    digits = re.sub(r"[^0-9]", "", raw)
+    if raw.startswith("00"):
+        digits = digits[2:]
+    if international:
+        if not digits.startswith(calling_code):
+            return False
+        digits = digits[len(calling_code):]
+    elif len(digits) > max(national_lengths) and digits.startswith(calling_code):
+        digits = digits[len(calling_code):]
+
+    if len(digits) not in national_lengths:
+        return False
+    return not national_prefixes or any(
+        digits.startswith(prefix) for prefix in national_prefixes
+    )
+
+
 def parse_money(value: Any, currency: str | None = None) -> float | None:
     """Locale-aware currency/number parsing.
 
@@ -221,6 +263,7 @@ def apply_rules(
 
     # 2. Formats (email, phone)
     formats: dict[str, Any] = rules.get("formats", {}) or {}
+    phone_country_rules: dict[str, Any] = rules.get("phone_country_rules", {}) or {}
     for column, fmt in formats.items():
         if column not in data.columns:
             continue
@@ -229,10 +272,18 @@ def apply_rules(
             if is_missing_value(raw, missing_extra):
                 continue
             is_err = False
+            country_column = fmt.get("country_column")
+            country = (
+                data.at[idx, country_column]
+                if country_column in data.columns
+                else None
+            )
             if kind == "email" and not is_valid_email(raw):
                 _note(idx, column, raw, "format:email", "error")
                 is_err = True
-            elif kind == "phone" and not is_valid_phone(raw):
+            elif kind == "phone" and not is_valid_phone_for_country(
+                raw, country, phone_country_rules
+            ):
                 _note(idx, column, raw, "format:phone", "error")
                 is_err = True
             if is_err and quarantine_mode == "extract":
@@ -354,6 +405,7 @@ def rules_runtime_source() -> str:
             pd_isna,
             is_valid_email,
             is_valid_phone,
+            is_valid_phone_for_country,
             parse_money,
             apply_rules,
         )

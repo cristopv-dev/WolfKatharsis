@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 
 from .models import QualityResult
+from .rules.duplicates import is_person_name_column
 
 
 def _strip_accents(value: str) -> str:
@@ -53,15 +54,50 @@ def _parse_strict_date(value: Any, *, dayfirst: bool = True) -> str | None:
     if _is_missing_value(value):
         return None
     s = str(value).strip()
-    if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", s):
-        return _dt.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")
-    if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", s):
-        fmt = "%d/%m/%Y" if dayfirst else "%m/%d/%Y"
+    if re.fullmatch(r"\d{4}([./-])\d{1,2}\1\d{1,2}", s):
+        separator = s[4]
+        fmt = f"%Y{separator}%m{separator}%d"
         return _dt.strptime(s, fmt).strftime("%Y-%m-%d")
-    if re.fullmatch(r"\d{1,2}-\d{1,2}-\d{4}", s):
-        fmt = "%d-%m-%Y" if dayfirst else "%m-%d-%Y"
+    if re.fullmatch(r"\d{1,2}([./-])\d{1,2}\1\d{4}", s):
+        separator = s[2]
+        fmt = (
+            f"%d{separator}%m{separator}%Y"
+            if dayfirst
+            else f"%m{separator}%d{separator}%Y"
+        )
         return _dt.strptime(s, fmt).strftime("%Y-%m-%d")
     raise ValueError(f"Formato de fecha inválido: {value}")
+
+
+def _classify_date_value(value: Any) -> str:
+    """Classify a date-like token without choosing a day/month preference."""
+    if _is_missing_value(value):
+        return "missing"
+    from datetime import datetime as _dt
+
+    text = str(value).strip()
+    if re.fullmatch(r"\d{4}([./-])\d{1,2}\1\d{1,2}", text):
+        separator = text[4]
+        try:
+            _dt.strptime(text, f"%Y{separator}%m{separator}%d")
+            return "valid"
+        except ValueError:
+            return "impossible"
+    match = re.fullmatch(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})", text)
+    if not match:
+        return "text"
+    separator = match.group(2)
+    day_first = f"%d{separator}%m{separator}%Y"
+    month_first = f"%m{separator}%d{separator}%Y"
+    parsed: set[str] = set()
+    for date_format in (day_first, month_first):
+        try:
+            parsed.add(_dt.strptime(text, date_format).strftime("%Y-%m-%d"))
+        except ValueError:
+            continue
+    if len(parsed) > 1:
+        return "ambiguous"
+    return "valid" if parsed else "impossible"
 
 
 def _norm_diff_str(value: Any) -> str:
@@ -224,6 +260,26 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
     constant_cols: list[str] = []
     case_cols: list[str] = []
     case_excluded_cols: list[str] = []
+    date_review_columns: dict[str, dict[str, Any]] = {}
+    for column in columns:
+        counts = {
+            kind: 0
+            for kind in ("valid", "ambiguous", "impossible", "text")
+        }
+        examples: dict[str, list[str]] = {kind: [] for kind in counts}
+        for raw in frame[column].dropna():
+            kind = _classify_date_value(raw)
+            if kind not in counts:
+                continue
+            counts[kind] += 1
+            if len(examples[kind]) < 3:
+                examples[kind].append(_viz_sample(str(raw)))
+        if counts["ambiguous"]:
+            date_review_columns[column] = {
+                "counts": counts,
+                "examples": examples,
+                "requires_preference": True,
+            }
     seen_convert: set[str] = set()
     seen_missing: set[str] = set()
     recommendations: list[dict[str, Any]] = []
@@ -275,6 +331,10 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 target = "boolean"
             else:
                 target = "numeric"
+            if target == "datetime" and col in date_review_columns:
+                seen_convert.add(col)
+                date_review_columns[col]["requires_preference"] = True
+                continue
             # Protect phone/email columns from being force-converted to numeric.
             # These are text values that merely look numeric (e.g. "+56 9 7123 4567",
             # "123") and must stay as text for the schema's format validator.
@@ -294,14 +354,21 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
 
         elif code in ("AMBIGUOUS_DATE_FORMAT", "INCONSISTENT_DATE_FORMAT") and col and col in columns and col not in seen_convert:
             seen_convert.add(col)
-            convert_rules.append(
+            date_review_columns.setdefault(
+                col,
                 {
-                    "column": col,
-                    "target_type": "datetime",
-                    "dayfirst": True,
-                    "on_error": "flag",
-                }
+                    "counts": {
+                        kind: 0
+                        for kind in ("valid", "ambiguous", "impossible", "text")
+                    },
+                    "examples": {
+                        kind: []
+                        for kind in ("valid", "ambiguous", "impossible", "text")
+                    },
+                    "requires_preference": True,
+                },
             )
+            date_review_columns[col]["requires_preference"] = True
 
         elif code == "DUPLICATES_EXACT":
             drop_duplicates = True
@@ -309,7 +376,11 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
 
         elif code == "POSSIBLE_DUPLICATE_KEY" and finding.key_columns:
             subset = [k for k in finding.key_columns if k in columns]
-            if subset and subset not in flag_key_subsets:
+            if (
+                subset
+                and not (len(subset) == 1 and is_person_name_column(subset[0]))
+                and subset not in flag_key_subsets
+            ):
                 flag_key_subsets.append(subset)
 
         elif code == "MISSING_VALUES" and col and col in columns and col not in seen_missing:
@@ -336,6 +407,42 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
 
     # 3. Assemble causal-ordered recommendations & skipped explanations
     order = 1
+    for column, details in date_review_columns.items():
+        counts = details["counts"]
+        evidence = (
+            f"{counts['ambiguous']} ambiguas, {counts['impossible']} imposibles, "
+            f"{counts['text']} texto no fecha y {counts['valid']} válidas en «{column}»"
+        )
+        samples: list[str] = []
+        for kind in ("ambiguous", "impossible", "text"):
+            for sample in details["examples"][kind]:
+                label = {
+                    "ambiguous": "ambigua",
+                    "impossible": "imposible",
+                    "text": "no fecha",
+                }[kind]
+                labeled = f"{label}: {sample}"
+                if labeled not in samples and len(samples) < 3:
+                    samples.append(labeled)
+        recommendations.append({
+            "order": order,
+            "rule_id": f"date_preference:{column}",
+            "columns": [column],
+            "evidence": evidence,
+            "samples": samples,
+            "severity": "warning",
+            "why": (
+                "No se genera una conversión automática: confirma explícitamente "
+                "la preferencia de si el formato numérico es DD/MM o MM/DD. Las fechas imposibles y "
+                "el texto no-fecha se mantienen como categorías distintas."
+            ),
+            "caution": (
+                "Después de confirmar la preferencia, conserva los valores "
+                "imposibles/no-fecha en *_raw_invalid para revisión."
+            ),
+        })
+        order += 1
+
     if trim_cols:
         text_ops.append("trim_whitespace")
         pct = trim_count / max(total_rows * len(trim_cols), 1) * 100
@@ -577,7 +684,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         })
 
     # ------------------------------------------------------------------
-    # Schema-driven rules (from schema.json v1.2.0)
+    # Schema-driven rules (from schema.json v1.3.0)
     # These are NOT heuristic/evidence-based; they come from the versioned
     # declarative schema and are applied by apply_rules() in the pipeline.
     # We surface them here so the UI can show "these rules also apply".
@@ -586,8 +693,13 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
     schema_skipped: list[dict[str, str]] = []
 
     try:
-        from .rules.declarative import load_rules_schema as _load_schema, parse_money as _parse_money, is_valid_email as _is_valid_email, is_valid_phone as _is_valid_phone
-        from .rules.declarative import is_missing_value as _schema_missing
+        from .rules.declarative import (
+            is_missing_value as _schema_missing,
+            is_valid_email as _is_valid_email,
+            is_valid_phone_for_country as _is_valid_phone_for_country,
+            load_rules_schema as _load_schema,
+            parse_money as _parse_money,
+        )
 
         _schema = _load_schema()
         _rules = _schema.get("rules", {})
@@ -617,7 +729,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "order": order,
                     "rule_id": f"convert_types:{_ncol}",
                     "columns": [_ncol],
-                    "evidence": f"El schema v1.2.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
+                    "evidence": f"El schema v1.3.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
                     "samples": [],
                     "why": f"Regla del schema declarativo ({_nspec.get('rule', 'numeric')}). El motor la aplica antes de rangos/dedup.",
                     "caution": "Valores no parseables quedan en " + f"{_ncol}_raw_invalid",
@@ -668,7 +780,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "un negativo puede representar una devolución o nota de crédito y no "
                         "es, por sí mismo, un error de formato."
                         if _is_review
-                        else f"El schema v1.2.0 define rango para «{_rcol}» con on_error={_range_action}; los valores fuera de rango van a cuarentena."
+                        else f"El schema v1.3.0 define rango para «{_rcol}» con on_error={_range_action}; los valores fuera de rango van a cuarentena."
                     ),
                     "caution": (
                         "Confirmar la política contable antes de corregir o excluir estos valores."
@@ -684,12 +796,75 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "evidence": f"{out_of_range_count} valor(es) fuera de rango",
                 })
 
+        # --- Currency-specific empirical outliers; never an accounting limit ---
+        for _acol, _aspec in _rules.get("currency_outliers", {}).items():
+            _currency_column = _aspec.get("currency_column")
+            if _acol not in columns or _currency_column not in columns:
+                continue
+            _min_group_size = int(_aspec.get("minimum_group_size", 8))
+            _iqr_multiplier = float(_aspec.get("iqr_multiplier", 1.5))
+            _amount_groups: dict[str, list[tuple[Any, Any, float]]] = {}
+            for idx, raw in frame[_acol].items():
+                currency_raw = frame.at[idx, _currency_column]
+                if _schema_missing(raw) or _schema_missing(currency_raw):
+                    continue
+                currency = str(currency_raw).strip().upper()
+                parsed = _parse_money(raw, currency=currency)
+                if not currency or parsed is None or parsed <= 0:
+                    continue
+                _amount_groups.setdefault(currency, []).append((idx, raw, parsed))
+
+            _currency_outliers: list[str] = []
+            _currency_evidence: list[str] = []
+            for currency, values in sorted(_amount_groups.items()):
+                if len(values) < _min_group_size:
+                    continue
+                amounts = pd.Series([item[2] for item in values], dtype=float)
+                q1 = float(amounts.quantile(0.25))
+                q3 = float(amounts.quantile(0.75))
+                spread = q3 - q1
+                if spread <= 0:
+                    continue
+                upper_fence = q3 + _iqr_multiplier * spread
+                outliers = [item for item in values if item[2] > upper_fence]
+                if outliers:
+                    _currency_evidence.append(
+                        f"{currency}: {len(outliers)} sobre {upper_fence:.2f} (n={len(values)})"
+                    )
+                    for outlier in outliers:
+                        if len(_currency_outliers) >= 3:
+                            break
+                        _currency_outliers.append(
+                            f"{currency}: {outlier[1]} (> {upper_fence:.2f})"
+                        )
+            if _currency_evidence:
+                recommendations.append({
+                    "order": order,
+                    "rule_id": f"currency_outliers:{_acol}",
+                    "columns": [_acol, _currency_column],
+                    "evidence": "; ".join(_currency_evidence),
+                    "samples": _currency_outliers,
+                    "severity": "warning",
+                    "why": (
+                        "Los montos se comparan solo con observaciones de la misma "
+                        "moneda; estos umbrales empíricos por moneda son alertas "
+                        "relativas, no límites comerciales."
+                    ),
+                    "caution": (
+                        "Confirma un límite comercial por moneda antes de corregir, "
+                        "rechazar o poner valores en cuarentena."
+                    ),
+                })
+                order += 1
+
         # --- Formats: check for invalid emails/phones ---
         _formats_spec = _rules.get("formats", {})
+        _phone_country_rules = _rules.get("phone_country_rules", {})
         for _fcol, _fspec in _formats_spec.items():
             if _fcol not in columns:
                 continue
             _ftype = _fspec.get("type")
+            _country_column = _fspec.get("country_column")
             bad_samples: list[str] = []
             bad_count = 0
             for idx, raw in frame[_fcol].items():
@@ -700,19 +875,30 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     s = _viz_sample(str(raw))
                     if len(bad_samples) < 3 and s not in bad_samples:
                         bad_samples.append(s)
-                elif _ftype == "phone" and not _is_valid_phone(raw):
+                elif _ftype == "phone" and not _is_valid_phone_for_country(
+                    raw,
+                    frame.at[idx, _country_column]
+                    if _country_column in columns
+                    else None,
+                    _phone_country_rules,
+                ):
                     bad_count += 1
                     s = _viz_sample(str(raw))
                     if len(bad_samples) < 3 and s not in bad_samples:
                         bad_samples.append(s)
             if bad_count:
+                _phone_context = (
+                    f" según el país declarado en «{_country_column}»"
+                    if _ftype == "phone" and _country_column in columns
+                    else ""
+                )
                 recommendations.append({
                     "order": order,
                     "rule_id": f"format:{_fcol}",
                     "columns": [_fcol],
                     "evidence": f"{_pl(bad_count, 'valor inválido', 'valores inválidos')} de formato «{_ftype}» en «{_fcol}»",
                     "samples": bad_samples,
-                    "why": f"El schema v1.2.0 define validación de {_ftype} para «{_fcol}»; los valores inválidos van a cuarentena.",
+                    "why": f"El schema v1.3.0 define validación de {_ftype}{_phone_context} para «{_fcol}»; los valores inválidos van a cuarentena.",
                     "caution": None,
                 })
                 order += 1
@@ -753,7 +939,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "columns": [_dk],
                         "evidence": f"{_pl(dup_folded, 'duplicado casefold', 'duplicados casefold')} en «{_dk}» (normalización: {_dedup_normalize})",
                         "samples": _dup_samples,
-                        "why": f"El schema v1.2.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
+                        "why": f"El schema v1.3.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
                         "caution": None,
                     })
                     order += 1
@@ -763,6 +949,55 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "source": "schema.json",
                         "evidence": f"{dup_folded} duplicado(s) casefold",
                     })
+
+        _homonymy_min_size = int(
+            _rules.get("homonymy", {}).get("min_group_size", 2)
+        )
+        if _homonymy_min_size < 2:
+            raise ValueError("homonymy.min_group_size debe ser al menos 2.")
+        for name_column in columns:
+            if not is_person_name_column(name_column):
+                continue
+            name_groups: dict[str, list[str]] = {}
+            for raw in frame[name_column].dropna():
+                if _schema_missing(raw):
+                    continue
+                display = " ".join(
+                    unicodedata.normalize("NFKC", str(raw)).split()
+                )
+                if display:
+                    name_groups.setdefault(display.casefold(), []).append(display)
+            repeated = [
+                values for values in name_groups.values()
+                if len(values) >= _homonymy_min_size
+            ]
+            if not repeated:
+                continue
+            occurrence_count = sum(len(values) for values in repeated)
+            samples = [
+                f"{values[0]} ×{len(values)}"
+                for values in repeated[:3]
+            ]
+            recommendations.append({
+                "order": order,
+                "rule_id": f"possible_homonymy:{name_column}",
+                "columns": [name_column],
+                "evidence": (
+                    f"{len(repeated)} grupo(s) con {occurrence_count} ocurrencias "
+                    f"(umbral: {name_column} repetido ≥{_homonymy_min_size} veces)"
+                ),
+                "samples": samples,
+                "severity": "warning",
+                "why": (
+                    "Un nombre repetido puede corresponder a homónimos; es una "
+                    "revisión de identidad y no se deduplica automáticamente."
+                ),
+                "caution": (
+                    f"El umbral se configura en rules.homonymy.min_group_size "
+                    f"(actual: {_homonymy_min_size}); no se elimina ninguna fila."
+                ),
+            })
+            order += 1
     except Exception:
         # Schema loading failed — degrade gracefully, skip schema rules
         pass
@@ -1103,6 +1338,10 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
     flag_key_subsets = list(plan.get("flag_key_subsets") or [])
     missing_rules = list(plan.get("missing_rules") or [])
     drop_constant_columns = bool(plan.get("drop_constant_columns", False))
+    declarative = plan.get("declarative")
+    has_declarative = bool(
+        declarative and isinstance(declarative, dict) and declarative.get("rules")
+    )
 
     # Emit the shared layout detection (identical logic to csv/excel readers).
     from .ingestion.layout import layout_runtime_source
@@ -1183,12 +1422,13 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "    if _is_missing(val):",
         "        return None",
         "    s = str(val).strip()",
-        '    if re.fullmatch(r"\\d{4}-\\d{1,2}-\\d{1,2}", s):',
-        '        return _dt.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")',
-        '    if re.fullmatch(r"\\d{1,2}/\\d{1,2}/\\d{4}", s):',
-        '        return _dt.strptime(s, "%d/%m/%Y" if dayfirst else "%m/%d/%Y").strftime("%Y-%m-%d")',
-        '    if re.fullmatch(r"\\d{1,2}-\\d{1,2}-\\d{4}", s):',
-        '        return _dt.strptime(s, "%d-%m-%Y" if dayfirst else "%m-%d-%Y").strftime("%Y-%m-%d")',
+        '    if re.fullmatch(r"\\d{4}([./-])\\d{1,2}\\1\\d{1,2}", s):',
+        '        separator = s[4]',
+        '        return _dt.strptime(s, f"%Y{separator}%m{separator}%d").strftime("%Y-%m-%d")',
+        '    if re.fullmatch(r"\\d{1,2}([./-])\\d{1,2}\\1\\d{4}", s):',
+        '        separator = s[2]',
+        '        date_format = f"%d{separator}%m{separator}%Y" if dayfirst else f"%m{separator}%d{separator}%Y"',
+        '        return _dt.strptime(s, date_format).strftime("%Y-%m-%d")',
         '    raise ValueError(f"Formato de fecha inválido: {val}")',
         "",
         "text_cols = [c for c in df_clean.columns if pd.api.types.is_string_dtype(df_clean[c]) or df_clean[c].dtype == object]",
@@ -1257,10 +1497,6 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         str(rule.get("target_type") or "numeric") == "numeric"
         and rule.get("column")
         for rule in convert_rules
-    )
-    declarative = plan.get("declarative")
-    has_declarative = bool(
-        declarative and isinstance(declarative, dict) and declarative.get("rules")
     )
     if has_numeric_convert or has_declarative:
         from .rules.declarative import rules_runtime_source

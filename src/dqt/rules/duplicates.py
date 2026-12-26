@@ -2,11 +2,31 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
 import pandas as pd
 
 from ..models import Severity
 from ..profiling import missing_mask
 from .base import Rule, RuleFinding, build_finding
+
+
+def is_person_name_column(column: str) -> bool:
+    normalized = unicodedata.normalize("NFKD", str(column).casefold())
+    normalized = "".join(
+        char for char in normalized if not unicodedata.combining(char)
+    )
+    tokens = set(re.sub(r"[^a-z0-9]+", " ", normalized).split())
+    name_tokens = {"name", "nombre", "nombres", "apellido", "apellidos"}
+    person_tokens = {
+        "full", "first", "last", "customer", "client", "employee",
+        "contact", "person", "completo", "completa", "cliente", "persona",
+    }
+    return (
+        tokens.intersection(name_tokens) != set()
+        and (tokens.intersection(person_tokens) != set() or tokens == {"name"})
+    ) or tokens.intersection({"nombre_completo", "nombre_cliente", "nombre_persona"}) != set()
 
 
 class DuplicateRecordsRule(Rule):
@@ -67,6 +87,8 @@ class PossibleKeyDuplicatesRule(Rule):
         candidates: list[tuple[str, float]] = []
 
         for column in frame.columns:
+            if is_person_name_column(str(column)):
+                continue
             missing_ratio = int(mask[column].sum()) / len(frame)
             if missing_ratio > 0.10:
                 continue

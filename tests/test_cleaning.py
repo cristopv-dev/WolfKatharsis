@@ -547,7 +547,7 @@ def test_dedup_key_columns_schema_covers_new_benchmark_ids() -> None:
 
 
 def test_currency_catalog_and_new_ranges_in_schema() -> None:
-    """schema.json v1.2: currency catalog + ranges for gross_amount/ltv_usd/
+    """schema.json v1.3: currency catalog + ranges for gross_amount/ltv_usd/
     weight_kg/qty/packages/amount_usd; sales negatives are review warnings."""
 
     from dqt.rules.declarative import apply_rules, load_rules_schema
@@ -965,8 +965,8 @@ def test_generated_script_matches_dry_run_for_numeric_dates_and_declarative_runt
     df = pd.DataFrame({
         "gross_amount": ["$1,234.50", "1.234,50", "12,350,50", "USD 2,950.25", "broken", "N/A"],
         "qty": ["1,234", "1.234", "4,0", "-2", "broken", "TBD"],
-        "created_at": ["", "N/A", "2025-04-12", "2025-02-30", "", ""],
-        "order_date": ["TBD", "", "2025-04-12", "2025-02-30", "", ""],
+        "created_at": ["", "N/A", "2025-04-12", "2025-02-30", "", "2025.04.12"],
+        "order_date": ["TBD", "", "2025-04-12", "2025-02-30", "", "2025.04.12"],
     })
     plan = {
         "convert_rules": [
@@ -996,3 +996,161 @@ def test_generated_script_matches_dry_run_for_numeric_dates_and_declarative_runt
     assert quarantine_path.exists()
     assert quarantine_path.read_bytes().startswith(b"\xef\xbb\xbf")
     assert len(pd.read_csv(quarantine_path, sep=";")) > 0
+
+
+def test_currency_outlier_recommendations_use_currency_specific_samples() -> None:
+    frame = pd.DataFrame({
+        "currency": ["CLP"] * 8 + ["USD"] * 8,
+        "gross_amount": [
+            "100000", "110000", "120000", "130000",
+            "140000", "150000", "160000", "9999999.99",
+            "10", "11", "12", "13", "14", "15", "16", "20",
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="currency_outliers.csv", source_type="csv", sheet=None)
+    )
+
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "currency_outliers:gross_amount"
+    )
+
+    assert recommendation["severity"] == "warning"
+    assert any("CLP" in sample and "9999999.99" in sample for sample in recommendation["samples"])
+    assert not any("USD" in sample and "20" in sample for sample in recommendation["samples"])
+    assert "empíricos por moneda" in recommendation["why"].lower()
+    assert "límite comercial" in recommendation["caution"].lower()
+
+
+def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> None:
+    from dqt.rules.declarative import (
+        apply_rules,
+        is_valid_phone_for_country,
+        load_rules_schema,
+        plan_with_schema,
+    )
+
+    frame = pd.DataFrame({
+        "phone": [
+            "+56 9 1234 5678",
+            "9 1234 5678",
+            "123",
+            "+1 212 555 0199",
+            "+52 55 1234 5678",
+            "+56 2 2345 6789",
+            "9 8765 4321",
+            "55 1234 5678",
+            "+52 81 2345 6789",
+            "+51 987 654 321",
+        ],
+        "country": [
+            "Chile", "Chile", "Chile", "Chile", "México", "Chile", "Chile",
+            "México", "México", "Perú",
+        ],
+    })
+    schema = load_rules_schema()
+    output, quarantine = apply_rules(frame, schema)
+
+    phone_rules = schema["rules"]["phone_country_rules"]
+    assert is_valid_phone_for_country("+56 9 1234 5678", "Chile", phone_rules)
+    assert not is_valid_phone_for_country("123", "Chile", phone_rules)
+    assert not is_valid_phone_for_country(
+        "+1 212 555 0199", "Chile", phone_rules
+    )
+    assert output["country"].tolist() == frame["country"].tolist()
+    assert {
+        entry["row"] for entry in quarantine if entry["rule"] == "format:phone"
+    } == {2, 3}
+    aliases = pd.DataFrame({
+        "country": ["Peru", "Perú", "PE", "Mexico", "México", "MX"],
+    })
+    normalized_aliases, _alias_quarantine = apply_rules(aliases, schema)
+    assert normalized_aliases["country"].tolist() == [
+        "Perú", "Perú", "Perú", "México", "México", "México",
+    ]
+
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="phones.csv", source_type="csv", sheet=None)
+    )
+    plan = plan_with_schema(suggest_plan_from_result(result, frame))
+    phone_rec = next(
+        item for item in plan["recommendations"] if item["rule_id"] == "format:phone"
+    )
+    assert "país" in phone_rec["why"].lower()
+
+    input_path = tmp_path / "phones.csv"
+    frame.to_csv(input_path, index=False)
+    proc, output_path, quarantine_path = _run_generated_script(
+        plan, input_path, tmp_path, "country_phones"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path, dtype=str, keep_default_na=False)
+    dry_run, dry_stats = run_plan_on_copy(frame, plan)
+    assert _frames_equal_after_norm(generated, dry_run)
+    generated_quarantine = pd.read_csv(quarantine_path)
+    assert len(generated_quarantine) == len(dry_stats["quarantine"])
+
+
+def test_ambiguous_dates_require_preference_and_report_invalid_kinds() -> None:
+    from dqt.cleaning import _parse_strict_date
+
+    frame = pd.DataFrame({
+        "created_at": [
+            "12/04/2025",
+            "04/12/2025",
+            "2025-04-12",
+            "2025.04.12",
+            "2026-02-30",
+            "not-a-date",
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="dates.csv", source_type="csv", sheet=None)
+    )
+
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "date_preference:created_at"
+    )
+
+    assert not any(
+        rule["column"] == "created_at" and rule["target_type"] == "datetime"
+        for rule in plan["convert_rules"]
+    )
+    assert "2 ambiguas" in recommendation["evidence"]
+    assert "1 imposible" in recommendation["evidence"]
+    assert "1 texto no fecha" in recommendation["evidence"]
+    assert "preferencia" in recommendation["why"].lower()
+    assert _parse_strict_date("2025.04.12", dayfirst=True) == "2025-04-12"
+
+
+def test_repeated_person_names_are_homonymy_warnings_not_key_duplicates() -> None:
+    names = ["María López"] * 6 + [
+        "Ana Pérez", "Luis Soto", "Eva Díaz", "Tomás Ruiz", "Sara León", "Pablo Rojas",
+    ]
+    frame = pd.DataFrame({
+        "order_id": [f"ORD-{index:03d}" for index in range(len(names))],
+        "full_name": names,
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="homonyms.csv", source_type="csv", sheet=None)
+    )
+
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "possible_homonymy:full_name"
+    )
+
+    assert not any(
+        finding.code == "POSSIBLE_DUPLICATE_KEY"
+        and "full_name" in finding.key_columns
+        for finding in result.findings
+    )
+    assert all("full_name" not in subset for subset in plan["flag_key_subsets"])
+    assert "6 ocurrencias" in recommendation["evidence"]
+    assert recommendation["severity"] == "warning"
+    assert "no se deduplica" in recommendation["why"].lower()

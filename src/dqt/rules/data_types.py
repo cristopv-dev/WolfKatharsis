@@ -14,7 +14,7 @@ from ..profiling import infer_type, missing_mask
 from ..profiling.statistics import is_date_like_value, is_numeric_value
 from .base import Rule, RuleFinding, build_finding
 
-AMBIGUOUS_DATE_RE = re.compile(r"^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\s*$")
+AMBIGUOUS_DATE_RE = re.compile(r"^\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\s*$")
 
 
 def _date_parts(value: Any) -> tuple[int, int, int] | None:
@@ -35,14 +35,13 @@ def _has_ambiguous_dates(values: pd.Series) -> bool:
 
 def _date_pattern(value: Any) -> str:
     text = str(value).strip()
-    if re.match(r"^\d{4}-", text):
-        return "YYYY-MM-DD"
-    if re.match(r"^\d{4}/", text):
-        return "YYYY/MM/DD"
-    if re.match(r"^\d{1,2}/", text):
-        return "DD/MM/YYYY (ambiguous)"
-    if re.match(r"^\d{1,2}\.", text):
-        return "DD.MM.YYYY"
+    year_first = re.match(r"^\d{4}([./-])", text)
+    if year_first:
+        separator = year_first.group(1)
+        return f"YYYY{separator}MM{separator}DD"
+    day_first = re.match(r"^\d{1,2}([./-])", text)
+    if day_first:
+        return f"numeric{day_first.group(1)}date"
     return "other"
 
 
