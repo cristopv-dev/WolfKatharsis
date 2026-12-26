@@ -69,6 +69,12 @@ def is_missing_value(
         return True
     if isinstance(val, float) and pd_isna(val):
         return True
+    if not isinstance(val, (str, int, float, bool)):
+        try:
+            if pd_isna(val):
+                return True
+        except (TypeError, ValueError):
+            pass
     if isinstance(val, str):
         stripped = val.strip()
         if stripped.lower() in DEFAULT_MISSING_TOKENS:
@@ -115,7 +121,9 @@ def parse_money(value: Any, currency: str | None = None) -> float | None:
     """
     if value is None or is_missing_value(value):
         return None
-    s = str(value).strip().replace(" ", "").replace("$", "").replace("%", "")
+    s = str(value).strip()
+    s = re.sub(r"^(?:USD|CLP|EUR)\s*", "", s, flags=re.IGNORECASE)
+    s = s.replace(" ", "").replace("$", "").replace("%", "")
     if s in ("", "N/A", "NULL", "Null", "nan", "NaN"):
         return None
     # Mixed thousands+decimal: decide by the last separator.
@@ -127,9 +135,13 @@ def parse_money(value: Any, currency: str | None = None) -> float | None:
             # en style: 1,850.50 -> 1850.5 ; decimal is the dot
             s = s.replace(",", "")
     elif "," in s:
-        # Ambiguous: "3,150,75" -> es decimal comma (2 groups); "45,990" -> thousands
+        # Repeated separators with a short last group use that group as decimals.
         parts = s.split(",")
-        if len(parts) == 2 and len(parts[1]) == 3 and currency is not None:
+        if len(parts) > 2 and 0 < len(parts[-1]) <= 2:
+            s = "".join(parts[:-1]) + "." + parts[-1]
+        elif len(parts) > 2:
+            s = "".join(parts)
+        elif len(parts) == 2 and len(parts[1]) == 3 and currency is not None:
             # treat as thousands only for known big-money columns
             s = s.replace(",", "")
         elif len(parts) == 2 and len(parts[1]) <= 2:

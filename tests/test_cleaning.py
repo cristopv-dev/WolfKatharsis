@@ -459,9 +459,7 @@ def test_dedup_normalize_casefold_vs_none():
 
 
 def test_numeric_conversion_locale_aware_dry_run_and_script() -> None:
-    """Multi-locale money values must parse in BOTH dry-run and generated script
-    (bug: pd.to_numeric(str.replace(',','.')) produced NaN for $4,800.00,
-    4.800,00, 12,350,50, 2.500,75 — columns were emptied into *_raw_invalid)."""
+    """Multi-locale amounts, including repeated decimal commas, parse in both paths."""
 
     import json
     import textwrap
@@ -490,7 +488,7 @@ def test_numeric_conversion_locale_aware_dry_run_and_script() -> None:
 
     # Dry-run
     after, _stats = run_plan_on_copy(df, plan)
-    assert after["ltv_usd"].tolist()[:4] == [4800.0, 4800.0, 1235050.0, 2500.75], after["ltv_usd"].tolist()
+    assert after["ltv_usd"].tolist()[:4] == [4800.0, 4800.0, 12350.5, 2500.75], after["ltv_usd"].tolist()
     # 'N/A' is missing → stays None, NOT flagged raw_invalid
     assert "ltv_usd_raw_invalid" not in after.columns or after["ltv_usd_raw_invalid"].isna().all()
 
@@ -507,7 +505,7 @@ def test_numeric_conversion_locale_aware_dry_run_and_script() -> None:
         )
         res = pd.read_csv(out_csv)
         got = [float(v) for v in res["ltv_usd"].tolist()[:4] if str(v) != "nan"]
-        assert got == [4800.0, 4800.0, 1235050.0, 2500.75], (got, proc.stdout, proc.stderr)
+        assert got == [4800.0, 4800.0, 12350.5, 2500.75], (got, proc.stdout, proc.stderr)
 
 
 def test_dedup_key_columns_schema_covers_new_benchmark_ids() -> None:
@@ -690,3 +688,117 @@ def test_quarantine_mode_extract() -> None:
     out_extract, q_extract = apply_rules(df, schema, quarantine_mode="extract")
     assert len(out_extract) == 2
     assert "FAC-2" not in out_extract["invoice_id"].values
+
+
+def test_literal_missing_sentinels_survive_case_normalization_until_missing_handling() -> None:
+    df = pd.DataFrame({"qty": ["NULL", "N/A", "TBD", "1"]})
+    plan = {
+        "operations": ["standardize_case"],
+        "case_mode": "title",
+        "case_columns": ["qty"],
+        "convert_rules": [{"column": "qty", "target_type": "numeric", "on_error": "flag"}],
+    }
+
+    after, stats = run_plan_on_copy(df, plan)
+
+    assert after["qty"].iloc[:3].isna().all()
+    assert after["qty"].iloc[3] == 1
+    assert stats["conversion_errors"] == []
+    assert "qty_raw_invalid" not in after.columns
+
+
+def test_gross_amount_and_qty_conversion_reconciles_locales_and_flags_only_invalid_values() -> None:
+    from dqt.rules.declarative import load_rules_schema, parse_money
+
+    assert parse_money("BAD 123") is None
+
+    df = pd.DataFrame({
+        "gross_amount": [
+            "$1,234.50", "1.234,50", "12,350,50", "USD 2,950.25",
+            "CLP 52.800", "-300.00", "broken", "N/A",
+        ],
+        "qty": ["1,234", "1.234", "4,0", "-2", "broken", "TBD", "0", "1"],
+    })
+    plan = {
+        "convert_rules": [
+            {"column": "gross_amount", "target_type": "numeric", "on_error": "flag"},
+            {"column": "qty", "target_type": "numeric", "on_error": "flag"},
+        ],
+        "declarative": load_rules_schema(),
+    }
+
+    after, stats = run_plan_on_copy(df, plan)
+
+    assert after["gross_amount"].iloc[:6].tolist() == [
+        1234.5, 1234.5, 12350.5, 2950.25, 52800.0, -300.0,
+    ]
+    assert after["qty"].iloc[:4].tolist() == [1234.0, 1234.0, 4.0, -2.0]
+    assert after["gross_amount"].iloc[:6].sum() == 70269.75
+    assert after["qty"].iloc[:4].sum() == 2470.0
+    assert after["gross_amount_raw_invalid"].iloc[6] == "broken"
+    assert after["qty_raw_invalid"].iloc[4] == "broken"
+    assert pd.isna(after["gross_amount_raw_invalid"].iloc[7])
+    assert pd.isna(after["qty_raw_invalid"].iloc[5])
+    assert {
+        (entry["column"], entry["value"])
+        for entry in stats["quarantine"]
+        if entry["rule"] == "range:out"
+    } == {("gross_amount", "-300.0"), ("qty", "-2.0")}
+
+
+def test_missing_datetime_values_do_not_create_raw_invalid_flags() -> None:
+    df = pd.DataFrame({
+        "created_at": ["", pd.NaT, "N/A", "2025-03-01", "2025-02-30"],
+        "order_date": [pd.NaT, "", "TBD", "2025-04-12", "2025-02-30"],
+    })
+    plan = {
+        "convert_rules": [
+            {"column": "created_at", "target_type": "datetime", "dayfirst": False, "on_error": "flag"},
+            {"column": "order_date", "target_type": "datetime", "dayfirst": False, "on_error": "flag"},
+        ],
+    }
+
+    after, _stats = run_plan_on_copy(df, plan)
+
+    for column in ("created_at", "order_date"):
+        assert after[column].iloc[:3].isna().all()
+        assert after[f"{column}_raw_invalid"].iloc[:4].isna().all()
+        assert after[f"{column}_raw_invalid"].iloc[4] == "2025-02-30"
+    assert [(error["column"], error["row"]) for error in _stats["conversion_errors"]] == [
+        ("created_at", 4), ("order_date", 4),
+    ]
+
+
+def test_generated_script_matches_dry_run_for_numeric_dates_and_declarative_runtime(tmp_path) -> None:
+    from dqt.rules.declarative import load_rules_schema
+
+    df = pd.DataFrame({
+        "gross_amount": ["$1,234.50", "1.234,50", "12,350,50", "USD 2,950.25", "broken", "N/A"],
+        "qty": ["1,234", "1.234", "4,0", "-2", "broken", "TBD"],
+        "created_at": ["", "N/A", "2025-04-12", "2025-02-30", "", ""],
+        "order_date": ["TBD", "", "2025-04-12", "2025-02-30", "", ""],
+    })
+    plan = {
+        "convert_rules": [
+            {"column": "gross_amount", "target_type": "numeric", "on_error": "flag"},
+            {"column": "qty", "target_type": "numeric", "on_error": "flag"},
+            {"column": "created_at", "target_type": "datetime", "dayfirst": False, "on_error": "flag"},
+            {"column": "order_date", "target_type": "datetime", "dayfirst": False, "on_error": "flag"},
+        ],
+        "declarative": load_rules_schema(),
+    }
+    dry_run, _stats = run_plan_on_copy(df, plan)
+    assert dry_run["gross_amount"].iloc[:4].tolist() == [
+        1234.5, 1234.5, 12350.5, 2950.25,
+    ]
+    assert dry_run["qty"].iloc[:4].tolist() == [1234.0, 1234.0, 4.0, -2.0]
+    input_path = tmp_path / "input.csv"
+    df.to_csv(input_path, index=False)
+
+    proc, output_path, _quarantine_path = _run_generated_script(
+        plan, input_path, tmp_path, "locale_date_runtime"
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    generated = pd.read_csv(output_path, dtype=str, keep_default_na=False)
+    assert _frames_equal_after_norm(generated, dry_run)
