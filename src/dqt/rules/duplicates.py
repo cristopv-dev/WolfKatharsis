@@ -6,10 +6,112 @@ import re
 import unicodedata
 
 import pandas as pd
+from rapidfuzz import fuzz
 
 from ..models import Severity
 from ..profiling import missing_mask
 from .base import Rule, RuleFinding, build_finding
+
+
+_COMPANY_COLUMN_TOKENS = {
+    "business",
+    "company",
+    "corporate",
+    "entity",
+    "empresa",
+    "legal",
+    "organization",
+    "organizacion",
+    "razon",
+    "social",
+}
+_COMPANY_VALUE_TOKENS = {
+    "com",
+    "comercial",
+    "comercializadora",
+    "corp",
+    "corporation",
+    "inc",
+    "ltda",
+    "limitada",
+    "llc",
+    "ltd",
+    "sa",
+    "spa",
+    "srl",
+}
+_NON_ENTITY_COLUMN_TOKENS = {
+    "comment",
+    "comments",
+    "correo",
+    "description",
+    "detalle",
+    "email",
+    "e-mail",
+    "mail",
+    "mobile",
+    "note",
+    "notes",
+    "observacion",
+    "observaciones",
+    "phone",
+    "telefono",
+    "url",
+    "website",
+}
+_LEGAL_SUFFIXES = {
+    "inc",
+    "ltda",
+    "limitada",
+    "llc",
+    "ltd",
+    "sa",
+    "spa",
+    "srl",
+    "corp",
+    "corporation",
+}
+_MAX_FUZZY_CANDIDATES = 200
+_MAX_FUZZY_COMPARISONS = 100_000
+
+
+def _normalized_entity_name(value: object) -> tuple[str, set[str]]:
+    normalized = unicodedata.normalize("NFKD", str(value).casefold())
+    normalized = "".join(
+        char for char in normalized if not unicodedata.combining(char)
+    )
+    tokens = re.sub(r"[^a-z0-9]+", " ", normalized).split()
+    raw_tokens = set(tokens)
+    if "comercializadora" in tokens or "comercial" in tokens:
+        tokens = [
+            "com" if token in {"comercial", "comercializadora"} else token
+            for token in tokens
+        ]
+    while tokens:
+        if tokens[-1] in _LEGAL_SUFFIXES:
+            tokens.pop()
+        elif len(tokens) >= 2 and tokens[-2:] in (["s", "a"], ["sociedad", "anonima"]):
+            del tokens[-2:]
+        else:
+            break
+    return " ".join(tokens), raw_tokens
+
+
+def _looks_like_entity(column: str, raw_tokens: set[str]) -> bool:
+    normalized = unicodedata.normalize("NFKD", str(column).casefold())
+    normalized = "".join(
+        char for char in normalized if not unicodedata.combining(char)
+    )
+    column_tokens = set(re.sub(r"[^a-z0-9]+", " ", normalized).split())
+    if column_tokens.intersection(_COMPANY_COLUMN_TOKENS):
+        return True
+    if column_tokens.intersection(_NON_ENTITY_COLUMN_TOKENS):
+        return False
+    return bool(
+        raw_tokens.intersection(_COMPANY_VALUE_TOKENS)
+        or {"s", "a"}.issubset(raw_tokens)
+        or {"sociedad", "anonima"}.issubset(raw_tokens)
+    )
 
 
 def is_person_name_column(column: str) -> bool:
@@ -190,4 +292,130 @@ class PossibleKeyDuplicatesRule(Rule):
                 )
             )
 
+        return findings
+
+
+class FuzzyEntityDuplicatesRule(Rule):
+    """Flag near-duplicate organization names for human review."""
+
+    code = "FUZZY_DUPLICATE_ENTITY"
+    name = "Posibles entidades duplicadas"
+    category = "duplicates"
+    severity = Severity.LOW
+
+    def __init__(self, threshold: int = 90) -> None:
+        if not 0 <= threshold <= 100:
+            raise ValueError("El umbral de similitud debe estar entre 0 y 100.")
+        self.threshold = threshold
+
+    def check(self, frame: pd.DataFrame) -> list[RuleFinding]:
+        if len(frame) < 2 or frame.shape[1] == 0:
+            return []
+
+        missing = missing_mask(frame)
+        findings: list[RuleFinding] = []
+        for column in frame.columns:
+            values = frame[column]
+            flagged = [False] * len(frame)
+            seen: dict[str, int] = {}
+            normalized_by_position: dict[int, str] = {}
+            buckets: dict[str, list[tuple[int, str]]] = {}
+            pairs: list[tuple[int, int, int]] = []
+            comparisons = 0
+            truncated = False
+
+            missing_values = missing[column].to_numpy(dtype=bool)
+            for position, value in enumerate(values.to_list()):
+                if missing_values[position]:
+                    continue
+                normalized, tokens = _normalized_entity_name(value)
+                if len(normalized) < 3 or not _looks_like_entity(str(column), tokens):
+                    continue
+                previous = seen.get(normalized)
+                if previous is not None:
+                    flagged[position] = True
+                    if len(pairs) < 5:
+                        pairs.append((previous, position, 100))
+                    continue
+
+                candidate_positions: set[int] = set()
+                for token in normalized.split():
+                    candidate_positions.update(
+                        candidate_position
+                        for candidate_position, _candidate in buckets.get(token[:3], ())
+                    )
+
+                best: tuple[int, int] | None = None
+                candidates = sorted(candidate_positions)
+                if len(candidates) > _MAX_FUZZY_CANDIDATES:
+                    candidates = candidates[-_MAX_FUZZY_CANDIDATES:]
+                    truncated = True
+                for candidate_position in candidates:
+                    if comparisons >= _MAX_FUZZY_COMPARISONS:
+                        truncated = True
+                        break
+                    candidate_normalized = normalized_by_position[candidate_position]
+                    comparisons += 1
+                    score = int(
+                        fuzz.token_set_ratio(normalized, candidate_normalized)
+                    )
+                    if score >= self.threshold and (
+                        best is None or score > best[0]
+                    ):
+                        best = (score, candidate_position)
+
+                if best is not None:
+                    flagged[position] = True
+                    if len(pairs) < 5:
+                        pairs.append((best[1], position, best[0]))
+
+                seen[normalized] = position
+                normalized_by_position[position] = normalized
+                for token in normalized.split():
+                    bucket = buckets.setdefault(token[:3], [])
+                    bucket.append((position, normalized))
+
+            row_mask = pd.Series(flagged, index=frame.index, dtype=bool)
+            affected = int(row_mask.sum())
+            if not affected:
+                continue
+            sample = "; ".join(
+                f"filas {left + 1}/{right + 1}: {score}%"
+                for left, right, score in pairs
+            )
+            extra = (
+                " Se limitó el análisis por tamaño de muestra."
+                if truncated
+                else ""
+            )
+            findings.append(
+                RuleFinding(
+                    finding=build_finding(
+                        code=self.code,
+                        rule_name=self.name,
+                        category=self.category,
+                        column=str(column),
+                        severity=self.severity,
+                        affected_count=affected,
+                        description=(
+                            f"Se marcaron {affected} posibles coincidencias en "
+                            f"«{column}» con similitud ≥ {self.threshold}%. "
+                            f"Evidencia: {sample}.{extra}"
+                        ),
+                        explanation=(
+                            "La comparación ignora tildes y sufijos societarios "
+                            "comunes y usa RapidFuzz con bloqueo por tokens. "
+                            "La similitud no confirma que dos entidades sean la "
+                            "misma organización."
+                        ),
+                        recommendation=(
+                            "Revisar cada par antes de fusionar registros. Esta "
+                            "regla solo genera una señal auditable: no elimina "
+                            "filas ni modifica nombres."
+                        ),
+                        row_mask=row_mask,
+                    ),
+                    row_mask=row_mask,
+                )
+            )
         return findings

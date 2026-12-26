@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Command-line interface for the Data Quality Toolkit.
+"""Command-line interface for WolfKatharsis.
 
 Examples:
     python main.py data.csv
@@ -170,7 +170,7 @@ def _build_verify_migration_parser(subparsers: argparse._SubParsersAction) -> No
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dqt",
-        description="Data Quality Toolkit - Perfilado y control de calidad local.",
+        description="WolfKatharsis - limpieza causal y auditoría local de datos.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

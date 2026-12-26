@@ -1,7 +1,7 @@
 # Arquitectura de Fase I — Inteligencia Contextual y Experiencia de Usuario
 
 > **Documento técnico de diseño (Solo lectura / Arquitectura)**  
-> **Proyecto**: Data Quality Toolkit (DQT)  
+> **Proyecto**: WolfKatharsis
 > **Ruta del repositorio**: local (repo git del proyecto)  
 > **Estado**: Borrador aprobado para diseño (Pendiente de implementación futura).
 

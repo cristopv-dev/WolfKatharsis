@@ -1,4 +1,4 @@
-"""Dynamic, zero-hardcoding causal cleaning engine for Data Quality Toolkit.
+"""Dynamic, zero-hardcoding causal cleaning engine for WolfKatharsis.
 
 Pipeline execution order:
 1. Text & header normalization (trim, collapse whitespace, Unicode, case/accents, column names)
@@ -13,9 +13,12 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from datetime import date, datetime
 from typing import Any
 
 import pandas as pd
+from ftfy import fix_text
+from rapidfuzz.fuzz import token_sort_ratio
 
 from .models import QualityResult
 from .rules.duplicates import is_person_name_column
@@ -132,6 +135,274 @@ def _parse_money_shared(value) -> float | None:
     return _decl_parse_money(value)
 
 
+def normalize_entity_name(value: Any) -> str:
+    """Normalize Latin American and Spanish legal forms and trade abbreviations."""
+    text = unicodedata.normalize("NFKD", str(value).casefold())
+    text = "".join(
+        character
+        for character in text
+        if not unicodedata.combining(character)
+    )
+    tokens = re.findall(r"[a-z0-9]+", text)
+    expansions = {
+        "com": "comercializadora",
+        "dist": "distribuidora",
+        "imp": "importadora",
+        "exp": "exportadora",
+        "inv": "inversiones",
+        "serv": "servicios",
+        "ind": "industrias",
+        "log": "logistica",
+    }
+    tokens = [expansions.get(token, token) for token in tokens]
+    legal_suffixes = (
+        ("sociedad", "de", "responsabilidad", "limitada"),
+        ("sociedad", "por", "acciones"),
+        ("sociedad", "anonima"),
+        ("sociedad", "limitada"),
+        ("limitada",),
+        ("compania",),
+        ("ltda",),
+        ("spa",),
+        ("srl",),
+        ("sac",),
+        ("eirl",),
+        ("cia",),
+        ("sl",),
+        ("sa",),
+        ("s", "a"),
+    )
+    while tokens:
+        suffix = next(
+            (
+                item for item in legal_suffixes
+                if tuple(tokens[-len(item):]) == item
+            ),
+            None,
+        )
+        if suffix is None:
+            break
+        del tokens[-len(suffix):]
+    return " ".join(tokens)
+
+
+def unit_price_outlier_records(
+    frame: pd.DataFrame,
+    money_parser,
+    missing_predicate,
+    minimum_group_size: int = 8,
+) -> list[dict[str, Any]]:
+    """Find robust unit-price outliers within each currency."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    if not {"gross_amount", "qty", "currency"}.issubset(frame.columns):
+        return []
+
+    for position, (index, row) in enumerate(frame.iterrows()):
+        amount_value = row["gross_amount"]
+        quantity_value = row["qty"]
+        currency_value = row["currency"]
+        if (
+            missing_predicate(amount_value)
+            or missing_predicate(quantity_value)
+            or missing_predicate(currency_value)
+        ):
+            continue
+        amount = money_parser(amount_value)
+        quantity = money_parser(quantity_value)
+        if amount is None or quantity is None or amount <= 0 or quantity <= 0:
+            continue
+        currency = str(currency_value).strip().upper()
+        groups.setdefault(currency, []).append({
+            "position": position,
+            "index": index,
+            "currency": currency,
+            "amount": amount,
+            "quantity": quantity,
+            "unit_price": amount / quantity,
+        })
+
+    records: list[dict[str, Any]] = []
+    for currency, values in groups.items():
+        if len(values) < minimum_group_size:
+            continue
+        prices = pd.Series(
+            [value["unit_price"] for value in values], dtype=float
+        )
+        q1, q3 = prices.quantile(0.25), prices.quantile(0.75)
+        median = float(prices.median())
+        mad = float((prices - median).abs().median())
+        iqr = float(q3 - q1)
+        upper = max(
+            float(q3 + 1.5 * iqr),
+            median + 3.5 * 1.4826 * mad,
+            median * 5.0,
+        )
+        lower = max(
+            0.0,
+            min(
+                float(q1 - 1.5 * iqr),
+                median - 3.5 * 1.4826 * mad,
+            ),
+        )
+        for value in values:
+            if value["unit_price"] < lower or value["unit_price"] > upper:
+                records.append({
+                    **value,
+                    "lower_threshold": lower,
+                    "upper_threshold": upper,
+                    "group_size": len(values),
+                })
+    return records
+
+
+def _apply_audit_flags(
+    frame: pd.DataFrame,
+    money_parser,
+    missing_predicate,
+    date_parser,
+) -> pd.DataFrame:
+    """Add deterministic cross-column and same-country entity review flags."""
+    data = frame.copy()
+    country_codes = {
+        "ar": "AR", "argentina": "AR",
+        "br": "BR", "brasil": "BR", "brazil": "BR",
+        "cl": "CL", "chile": "CL",
+        "co": "CO", "colombia": "CO",
+        "es": "ES", "espana": "ES", "spain": "ES",
+        "mx": "MX", "mexico": "MX",
+        "pe": "PE", "peru": "PE",
+        "us": "US", "usa": "US", "united states": "US",
+    }
+    local_currencies = {
+        "AR": "ARS",
+        "BR": "BRL",
+        "CL": "CLP",
+        "CO": "COP",
+        "ES": "EUR",
+        "MX": "MXN",
+        "PE": "PEN",
+        "US": "USD",
+    }
+    def normalized_words(value: Any) -> list[str]:
+        text = unicodedata.normalize("NFKD", str(value).casefold())
+        text = "".join(
+            character
+            for character in text
+            if not unicodedata.combining(character)
+        )
+        return re.findall(r"[a-z0-9]+", text)
+
+    def country_key(value: Any) -> str:
+        words = normalized_words(value)
+        normalized = " ".join(words)
+        return country_codes.get(normalized, normalized)
+
+    def normalized_date(value: Any) -> str | None:
+        if missing_predicate(value):
+            return None
+        if isinstance(value, (pd.Timestamp, date, datetime)):
+            return value.strftime("%Y-%m-%d")
+        try:
+            return date_parser(value, dayfirst=True)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    row_count = len(data)
+    chronology_flags = [False] * row_count
+    currency_flags = [False] * row_count
+    paid_amount_flags = [False] * row_count
+    fuzzy_flags = [False] * row_count
+    unit_price_flags = [False] * row_count
+
+    if {"created_at", "order_date"}.issubset(data.columns):
+        created_values = data["created_at"].tolist()
+        order_values = data["order_date"].tolist()
+        for position, (created, ordered) in enumerate(
+            zip(created_values, order_values)
+        ):
+            if missing_predicate(created) or missing_predicate(ordered):
+                continue
+            created_iso = normalized_date(created)
+            order_iso = normalized_date(ordered)
+            if created_iso is not None and order_iso is not None:
+                chronology_flags[position] = order_iso < created_iso
+
+    if {"country", "currency"}.issubset(data.columns):
+        for position, (country, currency) in enumerate(
+            zip(data["country"].tolist(), data["currency"].tolist())
+        ):
+            if missing_predicate(country) or missing_predicate(currency):
+                continue
+            normalized_country = country_key(country)
+            expected_currency = local_currencies.get(normalized_country)
+            normalized_currency = str(currency).strip().upper()
+            currency_flags[position] = bool(
+                expected_currency
+                and normalized_currency not in {"USD", "EUR"}
+                and normalized_currency != expected_currency
+            )
+
+    if {"status", "gross_amount"}.issubset(data.columns):
+        for position, (status, amount) in enumerate(
+            zip(data["status"].tolist(), data["gross_amount"].tolist())
+        ):
+            if missing_predicate(status) or missing_predicate(amount):
+                continue
+            if str(status).strip().casefold() != "paid":
+                continue
+            parsed_amount = money_parser(amount)
+            paid_amount_flags[position] = (
+                parsed_amount is not None and parsed_amount <= 0
+            )
+
+    if {"full_name", "country"}.issubset(data.columns):
+        groups: dict[str, list[tuple[int, str]]] = {}
+        names = data["full_name"].tolist()
+        countries = data["country"].tolist()
+        for position, (name, country) in enumerate(zip(names, countries)):
+            if missing_predicate(name) or missing_predicate(country):
+                continue
+            normalized_name = normalize_entity_name(name)
+            normalized_country = country_key(country)
+            if normalized_name and normalized_country:
+                groups.setdefault(normalized_country, []).append(
+                    (position, normalized_name)
+                )
+        for group in groups.values():
+            for left_index, (left_position, left_name) in enumerate(group):
+                for right_position, right_name in group[left_index + 1:]:
+                    left_numbers = re.findall(r"\d+", left_name)
+                    right_numbers = re.findall(r"\d+", right_name)
+                    if (left_numbers or right_numbers) and left_numbers != right_numbers:
+                        continue
+                    if token_sort_ratio(left_name, right_name) >= 88:
+                        fuzzy_flags[left_position] = True
+                        fuzzy_flags[right_position] = True
+
+    unit_price_records = unit_price_outlier_records(
+        data, money_parser, missing_predicate
+    )
+    for record in unit_price_records:
+        unit_price_flags[record["position"]] = True
+
+    data["date_chronology_invalid"] = pd.Series(
+        chronology_flags, index=data.index, dtype=bool
+    )
+    data["country_currency_mismatch"] = pd.Series(
+        currency_flags, index=data.index, dtype=bool
+    )
+    data["paid_non_positive_amount"] = pd.Series(
+        paid_amount_flags, index=data.index, dtype=bool
+    )
+    data["flag_fuzzy_dup_entity"] = pd.Series(
+        fuzzy_flags, index=data.index, dtype=bool
+    )
+    data["unit_price_outlier"] = pd.Series(
+        unit_price_flags, index=data.index, dtype=bool
+    )
+    return data
+
+
 def _to_snake_case(name: str) -> str:
     s = _strip_accents(str(name).strip()).lower()
     s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")
@@ -218,8 +489,34 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
     uni_count = 0
     uni_samples: list[str] = []
 
+    encoding_cols: list[str] = []
+    encoding_count = 0
+    encoding_samples: list[str] = []
+
     for c in text_cols:
-        series = frame[c]
+        col_encoding = 0
+        for val in frame[c].dropna():
+            if not isinstance(val, str) or val == "":
+                continue
+            repaired = fix_text(val)
+            if repaired != val:
+                col_encoding += 1
+                sample = f"{_viz_sample(val)} → {_viz_sample(repaired)}"
+                if len(encoding_samples) < 3 and sample not in encoding_samples:
+                    encoding_samples.append(sample)
+
+        if col_encoding:
+            encoding_cols.append(c)
+            encoding_count += col_encoding
+
+    scan_frame = frame.copy(deep=True) if encoding_cols else frame
+    for c in encoding_cols:
+        scan_frame[c] = scan_frame[c].map(
+            lambda value: fix_text(value) if isinstance(value, str) else value
+        )
+
+    for c in text_cols:
+        series = scan_frame[c]
         col_trim = 0
         col_ws = 0
         col_uni = 0
@@ -481,6 +778,30 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         })
         order += 1
 
+    if encoding_cols:
+        text_ops.append("fix_encoding")
+        recommendations.append({
+            "order": order,
+            "rule_id": "fix_encoding",
+            "columns": encoding_cols,
+            "evidence": (
+                f"{_pl(encoding_count, 'celda con mojibake', 'celdas con mojibake')} "
+                f"en {', '.join(encoding_cols)}"
+            ),
+            "samples": encoding_samples,
+            "why": (
+                "ftfy detectó texto cuya reparación de encoding cambia el valor; "
+                "se aplica antes de quitar espacios para conservar el texto corregido."
+            ),
+            "caution": None,
+        })
+        order += 1
+    else:
+        skipped_rules.append({
+            "rule_id": "fix_encoding",
+            "reason": "ftfy no detectó celdas que necesiten reparación de encoding.",
+        })
+
     if trim_cols:
         text_ops.append("trim_whitespace")
         pct = trim_count / max(total_rows * len(trim_cols), 1) * 100
@@ -733,7 +1054,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         })
 
     # ------------------------------------------------------------------
-    # Schema-driven rules (from schema.json v1.4.0)
+    # Schema-driven rules (from schema.json v1.6.0)
     # These are NOT heuristic/evidence-based; they come from the versioned
     # declarative schema and are applied by apply_rules() in the pipeline.
     # We surface them here so the UI can show "these rules also apply".
@@ -746,7 +1067,9 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
             currency_outlier_records as _currency_outlier_records,
             is_missing_value as _schema_missing,
             is_valid_email as _is_valid_email,
+            is_valid_phone as _is_valid_phone,
             is_valid_phone_for_country as _is_valid_phone_for_country,
+            phone_region_for_country as _phone_region_for_country,
             parse_money as _parse_money,
             paid_zero_quantity_rows as _paid_zero_quantity_rows,
         )
@@ -776,7 +1099,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "order": order,
                     "rule_id": f"convert_types:{_ncol}",
                     "columns": [_ncol],
-                    "evidence": f"El schema v1.4.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
+                    "evidence": f"El schema v1.6.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
                     "samples": [],
                     "why": f"Regla del schema declarativo ({_nspec.get('rule', 'numeric')}). El motor la aplica antes de rangos/dedup.",
                     "caution": "Valores no parseables quedan en " + f"{_ncol}_raw_invalid",
@@ -827,7 +1150,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "un negativo puede representar una devolución o nota de crédito y no "
                         "es, por sí mismo, un error de formato."
                         if _is_review
-                        else f"El schema v1.4.0 define rango para «{_rcol}» con on_error={_range_action}; los valores fuera de rango van a cuarentena."
+                        else f"El schema v1.6.0 define rango para «{_rcol}» con on_error={_range_action}; los valores fuera de rango van a cuarentena."
                     ),
                     "caution": (
                         "Confirmar la política contable antes de corregir o excluir estos valores."
@@ -871,8 +1194,8 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "severity": "warning",
                     "why": (
                         "Los montos se comparan solo con observaciones de la misma "
-                        "moneda; estos umbrales empíricos por moneda son alertas "
-                        "relativas, no límites comerciales."
+                        "moneda con umbrales empíricos por moneda que combinan IQR, "
+                        "MAD y un piso relativo a la mediana; no son límites comerciales."
                     ),
                     "caution": (
                         "Confirma un límite comercial por moneda antes de corregir, "
@@ -887,6 +1210,66 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 })
                 order += 1
 
+        if {"gross_amount", "qty", "currency"}.issubset(columns):
+            _unit_price_records = unit_price_outlier_records(
+                frame, _parse_money, _schema_missing
+            )
+            if _unit_price_records:
+                _unit_price_by_currency: dict[str, int] = {}
+                for _record in _unit_price_records:
+                    _unit_price_by_currency[_record["currency"]] = (
+                        _unit_price_by_currency.get(_record["currency"], 0) + 1
+                    )
+                _unit_price_samples = [
+                    (
+                        f"{_record['currency']}: "
+                        f"{_viz_sample(str(_record['amount']))} / "
+                        f"{_viz_sample(str(_record['quantity']))} = "
+                        f"{_record['unit_price']:.2f} (fila "
+                        f"{_record['position'] + 1})"
+                    )
+                    for _record in _unit_price_records[:3]
+                ]
+                recommendations.append({
+                    "order": order,
+                    "rule_id": "unit_price_outlier",
+                    "columns": ["gross_amount", "qty", "currency"],
+                    "evidence": "; ".join(
+                        f"{currency}: {count} precio(s) unitario(s) atípico(s)"
+                        for currency, count in sorted(
+                            _unit_price_by_currency.items()
+                        )
+                    ),
+                    "samples": _unit_price_samples,
+                    "severity": "warning",
+                    "why": (
+                        "El importe total se divide por la cantidad y se compara "
+                        "solo con pedidos de la misma moneda mediante límites "
+                        "robustos IQR/MAD."
+                    ),
+                    "caution": (
+                        "Revisar descuentos, impuestos, packs y unidades antes de "
+                        "interpretar el precio unitario como un error."
+                    ),
+                })
+                order += 1
+            else:
+                skipped_rules.append({
+                    "rule_id": "unit_price_outlier",
+                    "reason": (
+                        "No se detectaron precios unitarios atípicos con al menos "
+                        "ocho pedidos positivos en la misma moneda."
+                    ),
+                })
+        else:
+            skipped_rules.append({
+                "rule_id": "unit_price_outlier",
+                "reason": (
+                    "Se requieren gross_amount, qty y currency para evaluar el "
+                    "precio unitario."
+                ),
+            })
+
         # --- Formats: check for invalid emails/phones ---
         _formats_spec = _rules.get("formats", {})
         _phone_country_rules = _rules.get("phone_country_rules", {})
@@ -897,6 +1280,8 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
             _country_column = _fspec.get("country_column")
             bad_samples: list[str] = []
             bad_count = 0
+            country_mismatch_samples: list[str] = []
+            country_mismatch_count = 0
             for idx, raw in frame[_fcol].items():
                 if _schema_missing(raw):
                     continue
@@ -905,21 +1290,37 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     s = _viz_sample(str(raw))
                     if len(bad_samples) < 3 and s not in bad_samples:
                         bad_samples.append(s)
-                elif _ftype == "phone" and not _is_valid_phone_for_country(
-                    raw,
-                    frame.at[idx, _country_column]
-                    if _country_column in columns
-                    else None,
-                    _phone_country_rules,
-                ):
-                    bad_count += 1
-                    s = _viz_sample(str(raw))
-                    if len(bad_samples) < 3 and s not in bad_samples:
-                        bad_samples.append(s)
+                elif _ftype == "phone":
+                    country = (
+                        frame.at[idx, _country_column]
+                        if _country_column in columns
+                        else None
+                    )
+                    _phone_region = _phone_region_for_country(
+                        country, _phone_country_rules
+                    )
+                    if not _is_valid_phone(raw, _phone_region):
+                        bad_count += 1
+                        s = _viz_sample(str(raw))
+                        if len(bad_samples) < 3 and s not in bad_samples:
+                            bad_samples.append(s)
+                    elif _country_column in columns and _phone_region is not None:
+                        if (
+                            not _is_valid_phone_for_country(
+                                raw, country, _phone_country_rules
+                            )
+                        ):
+                            country_mismatch_count += 1
+                            s = _viz_sample(str(raw))
+                            if (
+                                len(country_mismatch_samples) < 3
+                                and s not in country_mismatch_samples
+                            ):
+                                country_mismatch_samples.append(s)
             if bad_count:
                 _phone_context = (
-                    f" según el país declarado en «{_country_column}»"
-                    if _ftype == "phone" and _country_column in columns
+                    " internacional y de numeración asignada según país"
+                    if _ftype == "phone"
                     else ""
                 )
                 recommendations.append({
@@ -928,7 +1329,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "columns": [_fcol],
                     "evidence": f"{_pl(bad_count, 'valor inválido', 'valores inválidos')} de formato «{_ftype}» en «{_fcol}»",
                     "samples": bad_samples,
-                    "why": f"El schema v1.4.0 define validación de {_ftype}{_phone_context} para «{_fcol}»; los valores inválidos van a cuarentena.",
+                    "why": f"El schema v1.6.0 define validación de {_ftype}{_phone_context} para «{_fcol}»; los valores inválidos van a cuarentena.",
                     "caution": None,
                 })
                 order += 1
@@ -938,6 +1339,34 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "source": "schema.json",
                     "evidence": f"{bad_count} valor(es) inválido(s)",
                 })
+            if country_mismatch_count:
+                recommendations.append({
+                    "order": order,
+                    "rule_id": f"phone_matches_country:{_fcol}",
+                    "columns": [_fcol, _country_column],
+                    "evidence": (
+                        f"{country_mismatch_count} número(s) válido(s) en formato "
+                        f"que no coincide(n) con «{_country_column}»"
+                    ),
+                    "samples": country_mismatch_samples,
+                    "severity": "warning",
+                    "why": (
+                        "La sintaxis telefónica es válida, pero el prefijo o la "
+                        "longitud no corresponde al país declarado; se reporta "
+                        "por separado y no se trata como error de formato."
+                    ),
+                    "caution": (
+                        "Confirma país, roaming y códigos internacionales antes "
+                        "de corregir o excluir estos números."
+                    ),
+                })
+                schema_rules_applied.append({
+                    "rule": f"phone_matches_country:{_fcol}",
+                    "column": _fcol,
+                    "source": "schema.json",
+                    "evidence": f"{country_mismatch_count} discrepancia(s) contextuales",
+                })
+                order += 1
 
         # --- Cross-column business checks remain review-only ---
         for _check_name, _check_spec in _rules.get("business_checks", {}).items():
@@ -981,20 +1410,28 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
             _dedup_normalize = str(_dedup_spec.get("normalize", "casefold")).lower()
             _existing_keys = [k for k in _dedup_keys if k in columns]
             for _dk in _existing_keys:
+                _raw_keys = [
+                    str(value).strip()
+                    for value in frame[_dk]
+                    if not _schema_missing(value)
+                ]
+                folded = pd.Series(_raw_keys, dtype="string")
                 if _dedup_normalize == "casefold":
-                    folded = frame[_dk].dropna().astype(str).str.strip().str.casefold()
-                else:
-                    folded = frame[_dk].dropna().astype(str).str.strip()
+                    folded = folded.str.casefold()
                 dup_folded = int(folded.duplicated(keep="first").sum())
                 if dup_folded:
                     _dup_samples: list[str] = []
-                    _seen: set[str] = set()
-                    for v in folded:
-                        if v not in _seen:
-                            _seen.add(v)
-                            _dup_samples.append(_viz_sample(str(v)))
-                            if len(_dup_samples) >= 3:
-                                break
+                    _duplicate_mask = folded.duplicated(keep=False).tolist()
+                    for raw_value, is_duplicate in zip(
+                        _raw_keys, _duplicate_mask
+                    ):
+                        if not is_duplicate:
+                            continue
+                        sample = _viz_sample(raw_value)
+                        if sample not in _dup_samples:
+                            _dup_samples.append(sample)
+                        if len(_dup_samples) >= 3:
+                            break
                     # Add to flag_key_subsets if not already there
                     if [_dk] not in flag_key_subsets:
                         flag_key_subsets.append([_dk])
@@ -1004,7 +1441,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "columns": [_dk],
                         "evidence": f"{_pl(dup_folded, 'duplicado casefold', 'duplicados casefold')} en «{_dk}» (normalización: {_dedup_normalize})",
                         "samples": _dup_samples,
-                        "why": f"El schema v1.4.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
+                        "why": f"El schema v1.6.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
                         "caution": None,
                     })
                     order += 1
@@ -1157,6 +1594,12 @@ def run_plan_on_copy(
     ]
 
     # 1. Text normalization
+    if "fix_encoding" in ops:
+        for column in text_cols:
+            after[column] = after[column].map(
+                lambda value: fix_text(value) if isinstance(value, str) else value
+            )
+
     if "trim_whitespace" in ops:
         for c in text_cols:
             after[c] = after[c].map(lambda v: v.strip() if isinstance(v, str) else v)
@@ -1184,6 +1627,8 @@ def run_plan_on_copy(
                 if not isinstance(v, str):
                     return v
                 out = _strip_accents(v) if strip_accents else v
+                if c.casefold() == "currency":
+                    return out.strip().upper()
                 if case_mode == "lower":
                     return out.lower()
                 if case_mode == "upper":
@@ -1385,6 +1830,22 @@ def run_plan_on_copy(
             stats.setdefault("quarantine", []).extend(quarantine)
         stats.setdefault("declarative_applied", True)
 
+    audit_columns = (
+        "date_chronology_invalid",
+        "country_currency_mismatch",
+        "paid_non_positive_amount",
+        "flag_fuzzy_dup_entity",
+        "unit_price_outlier",
+    )
+    after = _apply_audit_flags(
+        after, _parse_money_shared, _is_missing_value, _parse_strict_date
+    )
+    stats["columns_added"].extend(
+        column
+        for column in audit_columns
+        if column not in original_cols and column not in stats["columns_added"]
+    )
+
     return after, stats
 
 
@@ -1404,6 +1865,14 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
     missing_rules = list(plan.get("missing_rules") or [])
     drop_constant_columns = bool(plan.get("drop_constant_columns", False))
     declarative = plan.get("declarative")
+    schema_mapping = plan.get("schema_mapping") or {}
+    source_to_canonical = schema_mapping.get("mapping", {}) or {}
+    explicit_header_row = schema_mapping.get("header_row")
+    if explicit_header_row is not None:
+        explicit_header_index = max(0, int(explicit_header_row) - 1)
+    else:
+        explicit_header_index = None
+    formula_row_positions = schema_mapping.get("summary_row_positions", [])
     has_declarative = bool(
         declarative and isinstance(declarative, dict) and declarative.get("rules")
     )
@@ -1423,7 +1892,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         )
 
     lines = [
-        '"""Reproducible Data Quality Toolkit Pipeline.',
+        '"""Reproducible WolfKatharsis data-cleaning pipeline.',
         "",
         "Quality Score formula:",
         "  Q = 100 * (1 - 0.25*N - 0.30*D - 0.35*T - 0.10*C)",
@@ -1437,7 +1906,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "import re",
         "import sys",
         "import unicodedata",
+        "from datetime import date, datetime",
         "import pandas as pd",
+        "from rapidfuzz.fuzz import token_sort_ratio",
         "",
         f"INPUT_PATH = sys.argv[1] if len(sys.argv) > 1 else {input_file!r}",
         'OUTPUT_PATH = sys.argv[2] if len(sys.argv) > 2 else "cleaned_output.csv"',
@@ -1455,9 +1926,12 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "else:",
         "    _raw = pd.read_csv(INPUT_PATH, dtype=str, keep_default_na=False, na_values=[''], engine='c', header=None)",
         "_rows = _raw.astype(object).values.tolist()",
-        "_header_index = detect_header_row(_rows, explicit_header_row=None)",
+        f"_header_index = detect_header_row(_rows, explicit_header_row={explicit_header_index!r})",
         "_headers = [f'Column_{i + 1}' if c is None or (isinstance(c, float) and c != c) or str(c).strip() == '' else c for i, c in enumerate(_rows[_header_index])]",
-        "df = pd.DataFrame(_rows[_header_index + 1:], columns=_headers)",
+        "df = normalize_columns(pd.DataFrame(_rows[_header_index + 1:], columns=_headers))",
+        f"df, _summary_rows_removed = drop_summary_rows(df, formula_row_positions=set({list(formula_row_positions)!r}))",
+        "df, _empty_rows_removed = drop_empty_rows(df)",
+        f"df = df.rename(columns={dict(source_to_canonical)!r})",
         "df_clean = df.copy()",
         "",
         "def _strip_accents(val):",
@@ -1516,6 +1990,14 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
             "",
         ]
 
+    if "fix_encoding" in ops:
+        lines += [
+            "# 1. Repair observed mojibake before whitespace normalization",
+            "from ftfy import fix_text",
+            "for col in text_cols:",
+            "    df_clean[col] = df_clean[col].map(lambda v: fix_text(v) if isinstance(v, str) else v)",
+            "",
+        ]
     if "trim_whitespace" in ops:
         lines += [
             "# 1a. Trim leading/trailing whitespace",
@@ -1545,32 +2027,25 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
             lines += [
                 f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
                 f"for col in [c for c in {list(case_cols_py)!r} if c in df_clean.columns]:",
-                f"    df_clean[col] = df_clean[col].map(lambda v: {accent_expr}{method} if isinstance(v, str) else v)",
+                f"    df_clean[col] = df_clean[col].map(lambda v: (v.strip().upper() if col.casefold() == 'currency' else {accent_expr}{method}) if isinstance(v, str) else v)",
                 "",
             ]
         else:
             lines += [
                 f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
                 "for col in text_cols:",
-                f"    df_clean[col] = df_clean[col].map(lambda v: {accent_expr}{method} if isinstance(v, str) else v)",
+                f"    df_clean[col] = df_clean[col].map(lambda v: (v.strip().upper() if col.casefold() == 'currency' else {accent_expr}{method}) if isinstance(v, str) else v)",
                 "",
             ]
 
-    # Shared declarative runtime (needed by early type conversions and by
-    # the declarative rules block — emit once, before conversions).
-    has_numeric_convert = any(
-        str(rule.get("target_type") or "numeric") == "numeric"
-        and rule.get("column")
-        for rule in convert_rules
-    )
-    if has_numeric_convert or has_declarative:
-        from .rules.declarative import rules_runtime_source
+    # Shared declarative runtime supplies the parser to generated audit checks.
+    from .rules.declarative import rules_runtime_source
 
-        lines += [
-            "# --- declarative runtime (parse_money, is_missing_value, apply_rules) ---",
-            *rules_runtime_source().splitlines(),
-            "",
-        ]
+    lines += [
+        "# --- declarative runtime (parse_money, is_missing_value, apply_rules) ---",
+        *rules_runtime_source().splitlines(),
+        "",
+    ]
 
     for rule in convert_rules:
         col = rule.get("column")
@@ -1725,6 +2200,19 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
             f'    print(f"Quarantine: {{len(quarantine)}} entries -> {{_q_path}}")',
             "",
         ]
+
+    import inspect
+
+    lines += [
+        "# --- deterministic cross-column audit flags ---",
+        *inspect.getsource(unit_price_outlier_records).splitlines(),
+        "",
+        *inspect.getsource(normalize_entity_name).splitlines(),
+        "",
+        *inspect.getsource(_apply_audit_flags).splitlines(),
+        "df_clean = _apply_audit_flags(df_clean, parse_money, _is_missing, _parse_strict_date)",
+        "",
+    ]
 
     lines += [
         "df_clean.to_csv(OUTPUT_PATH, index=False, sep=OUTPUT_DELIMITER, encoding='utf-8-sig', quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",

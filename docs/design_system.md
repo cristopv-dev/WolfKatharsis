@@ -1,4 +1,4 @@
-# Design system — Data Quality Toolkit
+# Design system — WolfKatharsis
 
 This note records the visual direction taken from the approved Google Stitch
 screens and how it is implemented in the current `frontend/` (React + Vite,

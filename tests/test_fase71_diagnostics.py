@@ -57,9 +57,9 @@ def test_missing_patterns_and_unicode_counts_are_aggregate() -> None:
     diagnostics = result.diagnostics
     assert diagnostics is not None
 
-    assert diagnostics.missing.rows == 6
-    assert diagnostics.missing.rows_any_missing == 6
-    assert diagnostics.missing.rows_all_missing == 1
+    assert diagnostics.missing.rows == 5
+    assert diagnostics.missing.rows_any_missing == 5
+    assert diagnostics.missing.rows_all_missing == 0
     assert diagnostics.missing.columns_all_missing == 1
     assert diagnostics.missing.top_combinations
 

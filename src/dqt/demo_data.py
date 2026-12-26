@@ -1,4 +1,4 @@
-"""Synthetic demo datasets for the Data Quality Toolkit.
+"""Synthetic demo datasets for WolfKatharsis.
 
 The demo data is generated locally and contains no real personal or business
 data. It is intended to let a first-time user explore the profiling, rules and

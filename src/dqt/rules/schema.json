@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
-  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. v1.4.0 adds declared date preferences, primary-key missing safety, and audit flags for format/business checks. v1.3.0 added empirical currency outliers, country phone rules, and homonymy thresholds.",
+  "version": "1.6.0",
+  "description": "WolfKatharsis declarative quality rules schema. Covers ISO currencies, international phone validation, and robust currency outliers.",
   "rules": {
     "catalogs": {
       "department": {
@@ -69,7 +69,12 @@
           "pe": "Perú",
           "mexico": "México",
           "méxico": "México",
-          "mx": "México"
+          "mx": "México",
+          "colombia": "Colombia",
+          "co": "Colombia",
+          "united states": "United States",
+          "usa": "United States",
+          "us": "United States"
         },
         "fallback": null
       },
@@ -94,7 +99,11 @@
         "aliases": {
           "clp": "CLP",
           "usd": "USD",
-          "eur": "EUR"
+          "eur": "EUR",
+          "ars": "ARS",
+          "mxn": "MXN",
+          "cop": "COP",
+          "brl": "BRL"
         },
         "fallback": null
       },
@@ -134,22 +143,37 @@
       "phone": {
         "type": "phone",
         "country_column": "country",
-        "flag_column": "phone_is_valid"
+        "flag_column": "phone_is_valid",
+        "country_flag_column": "phone_matches_country"
       },
       "ltv_usd": {"type": "numeric"},
       "gross_amount": {"type": "numeric"}
     },
     "phone_country_rules": {
-      "chile": {"calling_code": "56", "national_lengths": [9], "national_prefixes": ["2", "9"]},
-      "cl": {"calling_code": "56", "national_lengths": [9], "national_prefixes": ["2", "9"]},
-      "peru": {"calling_code": "51", "national_lengths": [8, 9]},
-      "perú": {"calling_code": "51", "national_lengths": [8, 9]},
-      "pe": {"calling_code": "51", "national_lengths": [8, 9]},
-      "mexico": {"calling_code": "52", "national_lengths": [10]},
-      "méxico": {"calling_code": "52", "national_lengths": [10]},
-      "mx": {"calling_code": "52", "national_lengths": [10]},
-      "argentina": {"calling_code": "54", "national_lengths": [10, 11]},
-      "ar": {"calling_code": "54", "national_lengths": [10, 11]}
+      "chile": {"region_code": "CL"},
+      "cl": {"region_code": "CL"},
+      "peru": {"region_code": "PE"},
+      "perú": {"region_code": "PE"},
+      "pe": {"region_code": "PE"},
+      "mexico": {"region_code": "MX"},
+      "méxico": {"region_code": "MX"},
+      "mx": {"region_code": "MX"},
+      "argentina": {"region_code": "AR"},
+      "ar": {"region_code": "AR"},
+      "colombia": {"region_code": "CO"},
+      "co": {"region_code": "CO"},
+      "brasil": {"region_code": "BR"},
+      "brazil": {"region_code": "BR"},
+      "br": {"region_code": "BR"},
+      "españa": {"region_code": "ES"},
+      "espana": {"region_code": "ES"},
+      "spain": {"region_code": "ES"},
+      "es": {"region_code": "ES"},
+      "united states": {"region_code": "US"},
+      "usa": {"region_code": "US"},
+      "us": {"region_code": "US"},
+      "uk": {"region_code": "GB"},
+      "united kingdom": {"region_code": "GB"}
     },
     "ranges": {
       "salary_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
@@ -167,6 +191,9 @@
         "currency_column": "currency",
         "minimum_group_size": 8,
         "iqr_multiplier": 1.5,
+        "mad_multiplier": 3.5,
+        "relative_floor_multiplier": 5.0,
+        "repeated_spike_ratio": 10.0,
         "flag_column": "gross_amount_is_currency_outlier"
       }
     },

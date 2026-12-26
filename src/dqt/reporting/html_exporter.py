@@ -324,7 +324,7 @@ def build_html(result: QualityResult) -> str:
   </section>
 
   <footer>
-    Data Quality Toolkit · procesamiento local · sin envío de datos a servidores externos.
+    WolfKatharsis · procesamiento local · sin envío de datos a servidores externos.
   </footer>
 </main>
 <script>

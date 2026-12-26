@@ -14,7 +14,11 @@ from .base import Rule
 from .constant_columns import ConstantColumnsRule
 from .consistency import FormatConsistencyRule
 from .data_types import DataTypeValidationRule
-from .duplicates import DuplicateRecordsRule, PossibleKeyDuplicatesRule
+from .duplicates import (
+    DuplicateRecordsRule,
+    FuzzyEntityDuplicatesRule,
+    PossibleKeyDuplicatesRule,
+)
 from .missing_values import MissingValuesRule
 
 
@@ -31,6 +35,7 @@ DEFAULT_RULES = (
     MissingValuesRule(),
     DuplicateRecordsRule(),
     PossibleKeyDuplicatesRule(),
+    FuzzyEntityDuplicatesRule(),
     DataTypeValidationRule(),
     FormatConsistencyRule(),
     ConstantColumnsRule(),

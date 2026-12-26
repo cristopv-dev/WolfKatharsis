@@ -1,4 +1,4 @@
-"""Single-console launcher for Data Quality Toolkit (FastAPI + React).
+"""Single-console launcher for WolfKatharsis (FastAPI + React).
 
 Starts uvicorn and opens the default browser only after /api/health responds OK.
 """
@@ -42,10 +42,10 @@ def _is_already_running() -> bool:
 
 def main() -> None:
     if _is_already_running():
-        print(f"Data Quality Toolkit ya está en ejecución en {URL}.")
+        print(f"WolfKatharsis ya está en ejecución en {URL}.")
         print("Cierra la otra ventana de consola si deseas iniciarlo de nuevo.")
         return
-    print("Iniciando Data Quality Toolkit (Terracotta Lab)...")
+    print("Iniciando WolfKatharsis...")
     print("Esperando a que el servidor esté listo antes de abrir el navegador...")
     threading.Thread(target=_wait_and_open_browser, daemon=True).start()
     uvicorn.run("api_server:app", host=HOST, port=PORT, log_level="warning")

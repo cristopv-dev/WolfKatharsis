@@ -1,4 +1,4 @@
-"""Expected, user-facing errors for the Data Quality Toolkit."""
+"""Expected, user-facing errors for WolfKatharsis."""
 
 from __future__ import annotations
 

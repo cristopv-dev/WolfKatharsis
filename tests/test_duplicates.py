@@ -7,7 +7,11 @@ from pathlib import Path
 import pandas as pd
 
 from dqt.application.analyze import analyze_source
-from dqt.rules.duplicates import DuplicateRecordsRule, PossibleKeyDuplicatesRule
+from dqt.rules.duplicates import (
+    DuplicateRecordsRule,
+    FuzzyEntityDuplicatesRule,
+    PossibleKeyDuplicatesRule,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRTY_SAMPLE = ROOT / "sample_data" / "dirty_dataset.csv"
@@ -74,6 +78,56 @@ def test_three_duplicate_rows_count_two_extras() -> None:
     assert len(findings) == 1
     assert findings[0].finding.affected_count == 2
     assert findings[0].finding.row_indices == (1, 2)
+
+
+def test_fuzzy_entity_duplicates_flag_companies_but_not_homonyms() -> None:
+    from dqt.rules.engine import run_rules
+
+    frame = pd.DataFrame(
+        {
+            "company_name": [
+                "Servicios Integrales Mendoza Ltda.",
+                "Servicios Integrales Mendozza S.A.",
+            ],
+            "full_name": ["María López", "Maria Lopez"],
+        }
+    )
+
+    findings = FuzzyEntityDuplicatesRule().check(frame)
+
+    assert len(findings) == 1
+    finding = findings[0].finding
+    assert finding.code == "FUZZY_DUPLICATE_ENTITY"
+    assert finding.column == "company_name"
+    assert finding.row_indices == (1,)
+    assert "evidencia" in finding.description.lower()
+    assert "no elimina" in finding.recommendation.lower()
+    assert any(
+        item.code == "FUZZY_DUPLICATE_ENTITY"
+        for item in run_rules(frame).findings
+    )
+
+
+def test_fuzzy_entity_duplicate_threshold_is_configurable() -> None:
+    frame = pd.DataFrame(
+        {
+            "empresa": [
+                "Comercializadora Pérez Ltda.",
+                "Com. Perez Limitada",
+            ]
+        }
+    )
+
+    assert FuzzyEntityDuplicatesRule(threshold=100).check(frame)[0].finding.row_indices == (
+        1,
+    )
+
+    try:
+        FuzzyEntityDuplicatesRule(threshold=101)
+    except ValueError as exc:
+        assert "entre 0 y 100" in str(exc)
+    else:
+        raise AssertionError("El umbral fuera de rango debe rechazarse.")
 
 
 def test_possible_duplicate_keys_are_capped_and_summarized() -> None:

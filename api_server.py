@@ -1,4 +1,4 @@
-"""FastAPI backend wrapping the local Data Quality Toolkit engine."""
+"""FastAPI backend for the local WolfKatharsis data quality engine."""
 
 from __future__ import annotations
 
@@ -6,14 +6,13 @@ import io
 import json
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from dqt.application.analyze import analyze_source_with_dataset
-from dqt.config import APP_NAME, APP_VERSION
+from dqt.config import APP_NAME, APP_VERSION, MAX_FILE_BYTES
 from dqt.demo_data import build_demo_dataset, demo_csv_bytes, demo_filename
 from dqt.errors import DataQualityError
 from dqt.incidents.logic import build_incidents
@@ -24,22 +23,21 @@ from dqt.storage.history import HistoryError, HistoryStore
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # In-memory session state (strictly local, single-user desktop tool)
 _STATE: dict[str, Any] = {
     "result": None,
     "frame": None,
     "demo_active": False,
+    "schema_mapping": {},
 }
 
 
-def _serialize_result(result: Any, *, demo_active: bool = False) -> dict[str, Any]:
+def _serialize_result(
+    result: Any,
+    *,
+    demo_active: bool = False,
+    schema_mapping: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     incidents = build_incidents(result)
     comp = result.components
 
@@ -91,6 +89,7 @@ def _serialize_result(result: Any, *, demo_active: bool = False) -> dict[str, An
         "columns": int(result.columns),
         "generated_at": result.generated_at.isoformat(),
         "demo_active": demo_active,
+        "schema_mapping": schema_mapping or {},
         "components": {
             "score": round(float(comp.score), 2),
             "missing_ratio": round(float(comp.missing_ratio), 4),
@@ -114,7 +113,11 @@ def get_result() -> dict[str, Any]:
         return {"has_result": False}
     return {
         "has_result": True,
-        **_serialize_result(_STATE["result"], demo_active=bool(_STATE["demo_active"])),
+        **_serialize_result(
+            _STATE["result"],
+            demo_active=bool(_STATE["demo_active"]),
+            schema_mapping=_STATE.get("schema_mapping"),
+        ),
     }
 
 
@@ -136,21 +139,52 @@ def load_demo(kind: str) -> dict[str, Any]:
     _STATE["result"] = result
     _STATE["frame"] = dataset.frame
     _STATE["demo_active"] = True
+    _STATE["schema_mapping"] = dataset.schema_mapping
     try:
         HistoryStore().record(result)
     except HistoryError:
         pass
-    return {"has_result": True, **_serialize_result(result, demo_active=True)}
+    return {
+        "has_result": True,
+        **_serialize_result(
+            result,
+            demo_active=True,
+            schema_mapping=dataset.schema_mapping,
+        ),
+    }
 
 
 @app.post("/api/analyze")
-async def analyze_upload(file: UploadFile = File(...), sheet: str | None = None) -> dict[str, Any]:
+async def analyze_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    sheet: str | None = None,
+) -> dict[str, Any]:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Archivo sin nombre.")
     suffix = Path(file.filename).suffix.lower()
     if suffix not in (".csv", ".xlsx"):
         raise HTTPException(status_code=400, detail="Solo se admiten archivos .csv o .xlsx.")
-    raw = await file.read()
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            request_size = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="La cabecera Content-Length no es válida.",
+            ) from exc
+        if request_size > MAX_FILE_BYTES + 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="El archivo supera el límite de tamaño permitido.",
+            )
+    raw = await file.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="El archivo supera el límite de tamaño permitido.",
+        )
     source_type = "xlsx" if suffix == ".xlsx" else "csv"
     try:
         result, dataset = analyze_source_with_dataset(
@@ -165,11 +199,19 @@ async def analyze_upload(file: UploadFile = File(...), sheet: str | None = None)
     _STATE["result"] = result
     _STATE["frame"] = dataset.frame
     _STATE["demo_active"] = False
+    _STATE["schema_mapping"] = dataset.schema_mapping
     try:
         HistoryStore().record(result)
     except HistoryError:
         pass
-    return {"has_result": True, **_serialize_result(result, demo_active=False)}
+    return {
+        "has_result": True,
+        **_serialize_result(
+            result,
+            demo_active=False,
+            schema_mapping=dataset.schema_mapping,
+        ),
+    }
 
 
 @app.get("/api/operations")
@@ -208,7 +250,9 @@ def suggest_clean() -> dict[str, Any]:
     result = _STATE["result"]
     if frame is None or result is None:
         raise HTTPException(status_code=404, detail="No hay un dataset cargado.")
-    return plan_with_schema(suggest_plan_from_result(result, frame))
+    plan = suggest_plan_from_result(result, frame)
+    plan["schema_mapping"] = _STATE.get("schema_mapping", {})
+    return plan_with_schema(plan)
 
 
 @app.post("/api/clean/script")
@@ -218,6 +262,7 @@ def export_clean_script(payload: dict[str, Any]) -> dict[str, str]:
 
     result = _STATE["result"]
     file_name = result.file_name if result is not None else "input.csv"
+    payload.setdefault("schema_mapping", _STATE.get("schema_mapping", {}))
     # Defensive: ensure the declarative schema is always in the plan so the
     # generated script applies range/dedup/email rules even if the client
     # (e.g. the React frontend) dropped the `declarative` key.
@@ -391,7 +436,17 @@ def export_cleaned_csv(delimiter: Literal[",", ";"] = ",") -> Response:
     if delimiter not in (",", ";"):
         raise HTTPException(status_code=400, detail="El delimitador CSV debe ser ',' o ';'.")
     stem = Path(result.file_name).stem
-    csv_bytes = frame.to_csv(
+    export_frame = frame.copy(deep=True)
+    for column_index in range(export_frame.shape[1]):
+        export_frame.iloc[:, column_index] = export_frame.iloc[:, column_index].map(
+            lambda value: (
+                f"'{value}"
+                if isinstance(value, str)
+                and value.lstrip("\ufeff \t\r\n").startswith(("=", "+", "-", "@"))
+                else value
+            )
+        )
+    csv_bytes = export_frame.to_csv(
         index=False,
         sep=delimiter,
         quoting=_csv.QUOTE_MINIMAL,

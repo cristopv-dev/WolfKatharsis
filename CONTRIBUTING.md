@@ -1,4 +1,4 @@
-# Contribuir al Data Quality Toolkit
+# Contribuir a WolfKatharsis
 
 Gracias por tu interés. Las contribuciones se aceptan mediante **Issues** (reportes de errores y solicitudes de funcionalidad) y **Pull Requests**, sujetos a revisión.
 
@@ -15,12 +15,11 @@ Este proyecto sigue el **Contributor Covenant v2.1** (texto íntegro en [CODE_OF
 ## Configuración del entorno
 
 ```bash
-uv venv
-uv pip install -e ".[dev,app]"
+uv sync --extra web --extra dev
 ```
 
-- `uv venv` crea un entorno virtual local (`.venv`).
-- `uv pip install -e ".[dev,web]"` instala el paquete `dqt` en modo editable desde `src/` junto con las dependencias opcionales declaradas en `pyproject.toml`: `dev` (pytest) y `web` (fastapi y uvicorn). Es el mismo conjunto `.[dev,web]` que instala el workflow de CI.
+- `uv sync` crea o actualiza el entorno virtual local (`.venv`).
+- `--extra web` instala FastAPI y Uvicorn; `--extra dev` instala pytest. El paquete Python continúa importándose como `dqt`.
 
 ## Ejecutar tests
 
@@ -28,7 +27,7 @@ uv pip install -e ".[dev,app]"
 uv run pytest -q
 ```
 
-La suite cubre: ingestion CSV/XLSX (codificaciones, delimitadores, límites), profiling y diagnostics, reglas de calidad, exportación HTML/Excel y protección de fórmulas, historial y migración, UI web (tests de imports), motor de limpieza DataMopa y muestras sintéticas. Si usas un entorno virtual ya activo, el equivalente es `python -m pytest -q` (`addopts = "-q"` ya está definido en `pyproject.toml`).
+La suite cubre: ingestion CSV/XLSX (codificaciones, delimitadores, límites), profiling y diagnostics, reglas de calidad, exportación HTML/Excel y protección de fórmulas, historial y migración, UI web (tests de imports), motor de limpieza WolfKatharsis y muestras sintéticas. Si usas un entorno virtual ya activo, el equivalente es `python -m pytest -q` (`addopts = "-q"` ya está definido en `pyproject.toml`).
 
 ## Estilo y calidad de código
 

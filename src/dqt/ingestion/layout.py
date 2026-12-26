@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any, Sequence
 
+import pandas as pd
+
 _NOTES_SHEET_TOKENS = (
     "audit",
     "notes",
@@ -20,6 +22,8 @@ _NOTES_SHEET_TOKENS = (
     "instructions",
     "log",
 )
+_SUMMARY_RE = re.compile(r"^\s*(?:total|subtotal|resumen|general)\b", re.IGNORECASE)
+_FORMULA_SUM_RE = re.compile(r"^\s*=\s*(?:SUM|SUMA)\s*\(", re.IGNORECASE)
 
 
 def _cell_str(value: Any) -> str:
@@ -107,6 +111,55 @@ def detect_header_row(
     return 0
 
 
+def drop_summary_rows(
+    frame: Any,
+    *,
+    formula_row_positions: set[int] | None = None,
+) -> tuple[Any, list[int]]:
+    """Drop subtotal/summary rows and rows containing SUM/SUMA formula cells."""
+    formula_rows = formula_row_positions or set()
+    remove_positions: list[int] = []
+    for position, row in enumerate(frame.itertuples(index=False, name=None)):
+        cells = [_cell_str(value) for value in row]
+        first_cell = cells[0] if cells else ""
+        is_summary = bool(_SUMMARY_RE.search(first_cell))
+        has_sum_formula = any(_FORMULA_SUM_RE.match(cell) for cell in cells)
+        if position in formula_rows or is_summary or has_sum_formula:
+            remove_positions.append(position)
+
+    if not remove_positions:
+        return frame.copy(), []
+    removed = set(remove_positions)
+    keep = [position for position in range(len(frame)) if position not in removed]
+    return frame.iloc[keep].reset_index(drop=True), remove_positions
+
+
+def _is_empty_cell(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        if bool(pd.isna(value)):
+            return True
+    except (TypeError, ValueError):
+        pass
+    return isinstance(value, str) and not value.strip()
+
+
+def drop_empty_rows(frame: Any) -> tuple[Any, list[int]]:
+    """Drop rows whose cells are all null, empty, or whitespace-only."""
+    empty_mask = frame.apply(
+        lambda column: column.map(_is_empty_cell)
+    ).all(axis=1)
+    removed_positions = [
+        position for position, is_empty in enumerate(empty_mask.tolist()) if is_empty
+    ]
+    if not removed_positions:
+        return frame.copy(), []
+    removed = set(removed_positions)
+    keep = [position for position in range(len(frame)) if position not in removed]
+    return frame.iloc[keep].reset_index(drop=True), removed_positions
+
+
 def select_main_sheet(
     sheet_names: Sequence[str],
     *,
@@ -141,14 +194,22 @@ def layout_runtime_source() -> str:
     """
     import inspect
 
+    from .names import normalize_columns
+
     notes_def = (
         "_NOTES_SHEET_TOKENS = " + repr(tuple(_NOTES_SHEET_TOKENS)) + "\n\n\n"
+        + "_SUMMARY_RE = re.compile(" + repr(_SUMMARY_RE.pattern) + ", re.IGNORECASE)\n"
+        + "_FORMULA_SUM_RE = re.compile(" + repr(_FORMULA_SUM_RE.pattern) + ", re.IGNORECASE)\n\n\n"
     )
     return notes_def + "\n\n".join(
         inspect.getsource(fn)
         for fn in (
             _cell_str,
             detect_header_row,
+            drop_summary_rows,
+            _is_empty_cell,
+            drop_empty_rows,
             select_main_sheet,
+            normalize_columns,
         )
     )

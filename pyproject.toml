@@ -3,14 +3,14 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "data-quality-toolkit"
+name = "wolfkatharsis"
 version = "1.0.0"
-description = "Local data quality profiling, rules and reporting for CSV and Excel files."
+description = "WolfKatharsis provides local-first causal data cleaning, offline multilingual schema inference without API keys, and reproducible audits. Limpieza causal local, inferencia semántica multilingüe sin API Keys y auditoría de datos reproducible."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Data Quality Toolkit contributors" }]
+authors = [{ name = "WolfKatharsis contributors" }]
 keywords = [
     "data-quality",
     "pandas",
@@ -33,12 +33,17 @@ classifiers = [
 dependencies = [
     "pandas>=2.2,<4",
     "openpyxl>=3.1,<4",
+    "phonenumbers>=8.13,<9",
+    "rapidfuzz>=3.9,<4",
+    "ftfy>=6.2,<7",
+    "clevercsv>=0.8,<1",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
 build = ["pyinstaller>=6,<7"]
 web = ["fastapi>=0.110,<1", "uvicorn>=0.30,<1"]
+semantic = ["sentence-transformers>=3.0,<6"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

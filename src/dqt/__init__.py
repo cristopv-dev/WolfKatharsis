@@ -1,4 +1,4 @@
-"""Data Quality Toolkit (DQT).
+"""WolfKatharsis data-quality engine.
 
 A local, dependency-light engine for profiling CSV/Excel data and running
 explicit, explainable data-quality checks.

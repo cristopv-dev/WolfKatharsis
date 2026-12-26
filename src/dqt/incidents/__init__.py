@@ -1,4 +1,4 @@
-"""Incident presentation logic for Data Quality Toolkit."""
+"""Incident presentation logic for WolfKatharsis."""
 
 from .logic import (
     NO_COLUMN_LABEL,

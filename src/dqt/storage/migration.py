@@ -47,7 +47,7 @@ class LegacyCandidate:
     findings_count: int = 0
     settings_count: int = 0
     last_analyzed_at: str | None = None
-    mtime: float = 0
+    mtime: float = 0.0
     size_bytes: int = 0
 
 
@@ -151,7 +151,7 @@ def _validate_candidate(
             source_type=source_type,
             valid=False,
             reason=f"error de acceso: {e}",
-            mtime=0,
+            mtime=0.0,
             size_bytes=0,
         )
 

@@ -1,4 +1,4 @@
-"""Central configuration for the Data Quality Toolkit.
+"""Central configuration for WolfKatharsis.
 
 Keeping paths, limits and score weights in one place avoids drift between the
 library, the CLI and the web frontend.
@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-APP_NAME = "Data Quality Toolkit"
+APP_NAME = "WolfKatharsis"
 APP_VERSION = "1.0.0"
 ENGINE_VERSION = "1.0.0"
 

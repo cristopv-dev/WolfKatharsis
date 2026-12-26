@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -229,6 +229,7 @@ class Dataset:
     encoding: str | None = None
     delimiter: str | None = None
     excel_structure: ExcelStructure | None = None
+    schema_mapping: dict[str, Any] = field(default_factory=dict)
 
 
 def score_band(score: float) -> str:

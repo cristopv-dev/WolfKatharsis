@@ -26,16 +26,14 @@ dist/
 Thumbs.db
 
 # Secretos y configuración local
-.env
-.env.*
+.env*
 !.env.example
 *.pem
 *.key
 
 # Bases de datos locales
 *.db
-*.sqlite
-*.sqlite3
+*.sqlite*
 
 # Artefactos generados concretos
 DQT_Portable.exe
@@ -43,9 +41,16 @@ IniciarDQT.exe
 DQT.exe
 DQT_app/
 build_info.txt
-frontend/node_modules/
+node_modules/
 frontend/dist/
 scratch/
+temp/
+uploads/
+
+# Archivos de prueba o exportación sueltos en la raíz
+/dataset_*.xlsx
+/reporte_*.xlsx
+/*_limpio.csv
 
 # Herramientas locales
 .idea/

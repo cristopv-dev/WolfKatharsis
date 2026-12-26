@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from pathlib import Path
 
@@ -18,7 +19,8 @@ from ..errors import (
     SheetNotFoundError,
 )
 from ..models import Dataset, ExcelStructure
-from .layout import detect_header_row, select_main_sheet
+from .layout import select_main_sheet
+from .local_schema_mapper import prepare_ingested_frame, select_header_row
 from .names import normalize_columns
 from .structure import inspect_excel_sheet
 
@@ -45,13 +47,39 @@ def _read_raw(source: str | Path | bytes, *, max_file_bytes: int) -> bytes:
     return raw
 
 
-def _open_workbook(raw: bytes, *, read_only: bool = True):
+def _open_workbook(
+    raw: bytes,
+    *,
+    read_only: bool = True,
+    data_only: bool = True,
+):
     try:
-        return load_workbook(io.BytesIO(raw), read_only=read_only, data_only=True)
+        return load_workbook(
+            io.BytesIO(raw),
+            read_only=read_only,
+            data_only=data_only,
+        )
     except (InvalidFileException, KeyError, OSError, zipfile.BadZipFile) as exc:
         raise ReadFileError(f"No se pudo abrir el archivo Excel: {exc}") from exc
     except Exception as exc:
         raise ReadFileError(f"No se pudo abrir el archivo Excel: {exc}") from exc
+
+
+def _sum_formula_rows(raw: bytes, sheet_name: str) -> set[int]:
+    workbook = _open_workbook(raw, read_only=True, data_only=False)
+    try:
+        sheet = workbook[sheet_name]
+        return {
+            index
+            for index, row in enumerate(sheet.iter_rows(values_only=True))
+            if any(
+                isinstance(value, str)
+                and re.match(r"^\s*=\s*(?:SUM|SUMA)\s*\(", value, re.IGNORECASE)
+                for value in row
+            )
+        }
+    finally:
+        workbook.close()
 
 
 def excel_sheet_names(
@@ -127,11 +155,12 @@ def read_excel(
             )
 
         try:
+            header_index = 0
             rows = list(sheet.iter_rows(values_only=True))
             if not rows:
                 frame = pd.DataFrame()
             else:
-                header_index = detect_header_row(rows)
+                header_index = select_header_row(rows)
                 header_cells = rows[header_index]
                 headers = [
                     f"Column_{idx + 1}" if col is None else col
@@ -141,6 +170,11 @@ def read_excel(
                 frame = pd.DataFrame(data, columns=headers)
         except Exception as exc:
             raise ReadFileError(f"No se pudo leer la hoja «{sheet.title}»: {exc}") from exc
+        formula_row_positions = {
+            row_index - header_index - 1
+            for row_index in _sum_formula_rows(raw, sheet.title)
+            if row_index > header_index
+        }
     finally:
         workbook.close()
 
@@ -149,12 +183,23 @@ def read_excel(
     if frame.shape[0] == 0:
         raise EmptyDatasetError(f"La hoja «{sheet.title}» no contiene filas de datos.")
 
+    frame, schema_mapping = prepare_ingested_frame(
+        normalize_columns(frame),
+        header_row=header_index + 1,
+        formula_row_positions=formula_row_positions,
+    )
+    if frame.shape[0] == 0:
+        raise EmptyDatasetError(
+            f"La hoja «{sheet.title}» no contiene filas después de quitar resúmenes y totales."
+        )
+
     return Dataset(
-        frame=normalize_columns(frame),
+        frame=frame,
         source_type="xlsx",
         file_name=file_name,
         sheet=sheet.title,
         encoding=None,
         delimiter=None,
         excel_structure=structure,
+        schema_mapping=schema_mapping,
     )

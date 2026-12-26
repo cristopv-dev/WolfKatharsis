@@ -49,6 +49,16 @@ export interface QualityResult {
   };
   findings: Finding[];
   column_profiles: ColumnProfile[];
+  schema_mapping?: {
+    mapping: Record<string, string>;
+    confidence: Record<string, number>;
+    method: string;
+    model: string | null;
+    model_status: string;
+    header_row: number;
+    summary_rows_removed: number;
+    offline: boolean;
+  };
 }
 
 export interface OperationSpec {

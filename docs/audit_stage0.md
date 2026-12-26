@@ -8,11 +8,11 @@ Audit the environment and target directory before implementation, per the projec
 
 ## 2. Target directory
 
-- Expected path: `<home>/DataQualityToolkit`
+- Expected path: `<home>/WolfKatharsis`
 - Initial state: **did not exist**.
 - Action: created the directory and a local virtual environment `.venv`.
 - Conflicts with previous projects: none.
-- Relocation: on 2026-12-21 the project and its `.venv` were moved to `<home>/Desktop/DataQualityToolkit`; this section records the original Stage 0 path.
+- Relocation: on 2026-12-21 the project and its `.venv` were moved to `<home>/Desktop/WolfKatharsis`; this section records the original Stage 0 setup.
 - Previous project directories were inspected read-only and were not modified.
 
 ## 3. Environment results

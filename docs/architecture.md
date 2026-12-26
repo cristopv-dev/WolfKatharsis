@@ -1,8 +1,8 @@
-# Architecture — Data Quality Toolkit
+# Architecture — WolfKatharsis
 
 ## 1. Purpose and scope
 
-DQT is a local, modular engine for profiling CSV/XLSX data and running explainable quality checks. It provides two interfaces (FastAPI web frontend and CLI) over the same engine. The engine has no dependency on the web frontend and no network/telemetry behavior.
+WolfKatharsis is a local, modular engine for profiling CSV/XLSX data and running explainable quality checks. It provides a FastAPI web frontend and CLI over the same engine. The engine has no dependency on the web frontend and no network/telemetry behavior.
 
 In scope:
 
@@ -260,7 +260,7 @@ Run: `python -m pytest -q`.
 
 ## 15. Single executable (`DQT.exe`)
 
-`DQT.exe` — a PyInstaller onefile build containing the Python runtime, FastAPI, the engine and the React frontend — **is not yet published or verified (P0.4.6 open)**. The current, verified delivery is the web launcher: `launch_dqt.py` / `Iniciar_DQT.bat` (backend + Vite dev server) and the CLI.
+`DQT.exe` — a PyInstaller onefile build containing the Python runtime, FastAPI, the engine and the React frontend — **is not yet published or verified (P0.4.6 open)**. The current, verified delivery is the web launcher: `launch_dqt.py` / `Iniciar_WolfKatharsis.bat` and the CLI.
 
 When `DQT.exe` is built, it will:
 

@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
+import phonenumbers
+
 # ---------------------------------------------------------------------------
 # Schema loading
 # ---------------------------------------------------------------------------
@@ -96,7 +98,9 @@ def pd_isna(val: Any) -> bool:  # pragma: no cover - trivial import shim
 # Validators (deterministic; same code embedded in generated script)
 # ---------------------------------------------------------------------------
 
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+_EMAIL_RE = re.compile(
+    r"^(?!.*\.\.)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"
+)
 
 
 def is_valid_email(value: Any) -> bool:
@@ -105,12 +109,46 @@ def is_valid_email(value: Any) -> bool:
     return bool(_EMAIL_RE.match(str(value).strip()))
 
 
-def is_valid_phone(value: Any) -> bool:
-    """Lenient phone check: digits/+/space/dash/- minimum 7 digits."""
+def _parse_phone_number(value: Any, region: str | None = None) -> Any | None:
+    """Parse a phone token with an optional ISO 3166-1 alpha-2 region."""
+    if value is None or is_missing_value(value):
+        return None
+    token = str(value).strip()
+    if not re.fullmatch(r"\+?[\d\s().-]+", token):
+        return None
+    digits = re.sub(r"\D", "", token)
+    if not 7 <= len(digits) <= 15:
+        return None
+    if token.startswith("00"):
+        token = "+" + re.sub(r"^00\s*", "", token)
+    parse_region = None if token.startswith("+") else region
+    try:
+        return phonenumbers.parse(token, parse_region)
+    except phonenumbers.NumberParseException:
+        return None
+
+
+def is_valid_phone(value: Any, region: str | None = None) -> bool:
+    """Validate phone syntax and number assignment using libphonenumber."""
     if value is None or is_missing_value(value):
         return True
-    digits = re.sub(r"[^0-9]", "", str(value))
-    return 7 <= len(digits) <= 15
+    parsed = _parse_phone_number(value, region)
+    return parsed is not None and phonenumbers.is_valid_number(parsed)
+
+
+def phone_region_for_country(
+    country: Any,
+    country_rules: dict[str, Any] | None = None,
+) -> str | None:
+    """Resolve a configured country name or ISO alpha-2 token to a phone region."""
+    if country is None or is_missing_value(country):
+        return None
+    token = str(country).strip().casefold()
+    rule = (country_rules or {}).get(token, {})
+    region = str(rule.get("region_code", "")).upper()
+    if not region and len(token) == 2:
+        region = {"uk": "GB"}.get(token, token.upper())
+    return region if region in phonenumbers.SUPPORTED_REGIONS else None
 
 
 def is_valid_phone_for_country(
@@ -118,41 +156,32 @@ def is_valid_phone_for_country(
     country: Any,
     country_rules: dict[str, Any] | None = None,
 ) -> bool:
-    """Validate national phone length and international prefix when country is known."""
+    """Validate a phone with libphonenumber against a country or ISO region."""
     if value is None or is_missing_value(value):
         return True
-    if country is None or is_missing_value(country):
+    region = phone_region_for_country(country, country_rules)
+    if region is None:
         return is_valid_phone(value)
-
-    country_token = str(country).strip().casefold()
-    rule = (country_rules or {}).get(country_token)
-    if rule is None:
-        return is_valid_phone(value)
-
-    calling_code = str(rule.get("calling_code", ""))
-    national_lengths = tuple(int(length) for length in rule.get("national_lengths", ()))
-    national_prefixes = tuple(
-        str(prefix) for prefix in rule.get("national_prefixes", ())
-    )
-    if not calling_code or not national_lengths:
-        raise ValueError(f"Regla telefónica incompleta para el país {country_token!r}.")
-    raw = str(value).strip()
-    international = raw.startswith("+") or raw.startswith("00")
-    digits = re.sub(r"[^0-9]", "", raw)
-    if raw.startswith("00"):
-        digits = digits[2:]
-    if international:
-        if not digits.startswith(calling_code):
-            return False
-        digits = digits[len(calling_code):]
-    elif len(digits) > max(national_lengths) and digits.startswith(calling_code):
-        digits = digits[len(calling_code):]
-
-    if len(digits) not in national_lengths:
+    parsed = _parse_phone_number(value, region)
+    if parsed is None or not phonenumbers.is_valid_number(parsed):
         return False
-    return not national_prefixes or any(
-        digits.startswith(prefix) for prefix in national_prefixes
-    )
+    return phonenumbers.region_code_for_number(parsed) == region
+
+
+ISO_CURRENCY_CODES = frozenset(
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND "
+    "BOB BOV BRL BSD BTN BWP BYN BYR BZD CAD CDF CHE CHF CHW CLF CLP CNY COP "
+    "COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL "
+    "GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD "
+    "JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL "
+    "MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR "
+    "NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG "
+    "SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY "
+    "TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG "
+    "XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR "
+    "ZMW ZWG".split()
+)
+_CURRENCY_CODE_PATTERN = "(?:" + "|".join(sorted(ISO_CURRENCY_CODES)) + ")"
 
 
 def parse_money(value: Any, currency: str | None = None) -> float | None:
@@ -164,7 +193,18 @@ def parse_money(value: Any, currency: str | None = None) -> float | None:
     if value is None or is_missing_value(value):
         return None
     s = str(value).strip()
-    s = re.sub(r"^(?:USD|CLP|EUR)\s*", "", s, flags=re.IGNORECASE)
+    s = re.sub(
+        rf"^{_CURRENCY_CODE_PATTERN}(?=\s|[+-]?\d)\s*",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        rf"\s*{_CURRENCY_CODE_PATTERN}$",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    )
     s = s.replace(" ", "").replace("$", "").replace("%", "")
     if s in ("", "N/A", "NULL", "Null", "nan", "NaN"):
         return None
@@ -192,7 +232,15 @@ def parse_money(value: Any, currency: str | None = None) -> float | None:
             s = s.replace(",", "")
     elif "." in s:
         parts = s.split(".")
-        if len(parts) == 2 and len(parts[1]) == 3:
+        if len(parts) > 2:
+            if (
+                0 < len(parts[-1]) <= 2
+                and all(len(group) == 3 for group in parts[1:-1])
+            ):
+                s = "".join(parts[:-1]) + "." + parts[-1]
+            elif all(len(group) == 3 for group in parts[1:]):
+                s = "".join(parts)
+        elif len(parts) == 2 and len(parts[1]) == 3:
             s = s.replace(".", "")  # thousands only
     try:
         return float(s)
@@ -206,7 +254,7 @@ def currency_outlier_records(
     spec: dict[str, Any],
     missing_extra: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
-    """Return positive amount outliers grouped by currency using the configured IQR."""
+    """Find positive amount outliers per currency with robust relative floors."""
     import pandas as pd
 
     currency_column = spec.get("currency_column")
@@ -228,13 +276,26 @@ def currency_outlier_records(
 
     minimum_size = int(spec.get("minimum_group_size", 8))
     multiplier = float(spec.get("iqr_multiplier", 1.5))
+    mad_multiplier = float(spec.get("mad_multiplier", 3.5))
+    relative_floor_multiplier = float(
+        spec.get("relative_floor_multiplier", 5.0)
+    )
+    spike_ratio = float(spec.get("repeated_spike_ratio", 10.0))
     records: list[dict[str, Any]] = []
     for currency, values in groups.items():
         if len(values) < minimum_size:
             continue
         amounts = pd.Series([amount for _, _, amount in values], dtype=float)
         q1, q3 = amounts.quantile(0.25), amounts.quantile(0.75)
-        upper = float(q3 + multiplier * (q3 - q1))
+        median = float(amounts.median())
+        mad = float((amounts - median).abs().median())
+        upper_iqr = float(q3 + multiplier * (q3 - q1))
+        upper_mad = median + mad_multiplier * 1.4826 * mad
+        upper = max(
+            upper_iqr,
+            upper_mad,
+            median * relative_floor_multiplier,
+        )
         for idx, raw, amount in values:
             if amount > upper:
                 records.append({
@@ -245,6 +306,31 @@ def currency_outlier_records(
                     "threshold": upper,
                     "group_size": len(values),
                 })
+
+        maximum = max(amount for _, _, amount in values)
+        repeated_maximum = [
+            item for item in values if item[2] == maximum
+        ]
+        lower_amounts = [amount for _, _, amount in values if amount < maximum]
+        if len(repeated_maximum) >= 2 and lower_amounts:
+            baseline_median = float(pd.Series(lower_amounts, dtype=float).median())
+            spike_threshold = baseline_median * spike_ratio
+            if maximum > spike_threshold:
+                recorded_indices = {
+                    record["index"] for record in records
+                    if record["currency"] == currency
+                }
+                for idx, raw, amount in repeated_maximum:
+                    if idx in recorded_indices:
+                        continue
+                    records.append({
+                        "index": idx,
+                        "currency": currency,
+                        "value": raw,
+                        "amount": amount,
+                        "threshold": spike_threshold,
+                        "group_size": len(values),
+                    })
     return records
 
 
@@ -344,12 +430,20 @@ def apply_rules(
         kind = fmt.get("type")
         flag_column = fmt.get("flag_column")
         format_flags = (
-            pd.Series(pd.NA, index=data.index, dtype="boolean")
+            pd.Series(False, index=data.index, dtype=bool)
             if flag_column
+            else None
+        )
+        country_flag_column = fmt.get("country_flag_column")
+        country_flags = (
+            pd.Series(False, index=data.index, dtype=bool)
+            if country_flag_column
             else None
         )
         for idx, raw in data[column].items():
             if is_missing_value(raw, missing_extra):
+                if format_flags is not None:
+                    format_flags.at[idx] = False
                 continue
             is_err = False
             country_column = fmt.get("country_column")
@@ -358,20 +452,49 @@ def apply_rules(
                 if country_column in data.columns
                 else None
             )
-            if kind == "email" and not is_valid_email(raw):
-                _note(idx, column, raw, "format:email", "error")
-                is_err = True
-            elif kind == "phone" and not is_valid_phone_for_country(
-                raw, country, phone_country_rules
-            ):
-                _note(idx, column, raw, "format:phone", "error")
-                is_err = True
+            if kind == "email":
+                is_err = not is_valid_email(raw)
+                if is_err:
+                    _note(idx, column, raw, "format:email", "error")
+            elif kind == "phone":
+                country_region = phone_region_for_country(
+                    country, phone_country_rules
+                )
+                phone_valid = is_valid_phone(raw, country_region)
+                is_err = not phone_valid
+                if is_err:
+                    if country_flags is not None:
+                        country_flags.at[idx] = False
+                    _note(idx, column, raw, "format:phone", "error")
+                elif country_flags is not None and country_region is not None:
+                    matches_country = is_valid_phone_for_country(
+                        raw, country, phone_country_rules
+                    )
+                    country_flags.at[idx] = matches_country
+                    if not matches_country:
+                        _note(
+                            idx,
+                            column,
+                            raw,
+                            "format:phone_country",
+                            "warning",
+                        )
+                elif country_flags is not None and not is_missing_value(
+                    country, missing_extra
+                ):
+                    country_flags.at[idx] = False
             if kind in {"email", "phone"} and format_flags is not None:
-                format_flags.at[idx] = not is_err
+                format_flags.at[idx] = bool(
+                    is_valid_email(raw)
+                    if kind == "email"
+                    else is_valid_phone(raw, country_region)
+                )
             if is_err and quarantine_mode == "extract":
                 rows_to_extract.add(idx)
         if format_flags is not None:
             data[flag_column] = format_flags
+        if country_flags is not None:
+            data[country_flag_column] = country_flags
 
     # 3. Ranges (min/max)
     ranges: dict[str, Any] = rules.get("ranges", {}) or {}
@@ -381,7 +504,7 @@ def apply_rules(
         how = spec.get("on_violation", spec.get("on_error", "quarantine"))
         flag_column = spec.get("flag_column")
         range_flags = (
-            pd.Series(pd.NA, index=data.index, dtype="boolean")
+            pd.Series(False, index=data.index, dtype=bool)
             if flag_column
             else None
         )
@@ -420,7 +543,7 @@ def apply_rules(
         outliers = currency_outlier_records(data, column, spec, missing_extra)
         flag_column = spec.get("flag_column")
         if flag_column:
-            outlier_flags = pd.Series(pd.NA, index=data.index, dtype="boolean")
+            outlier_flags = pd.Series(False, index=data.index, dtype=bool)
             currency_column = spec.get("currency_column")
             if currency_column in data.columns:
                 for idx, raw in data[column].items():
@@ -470,15 +593,17 @@ def apply_rules(
         flag_column = spec.get("flag_column")
         if quantity_column not in data.columns or status_column not in data.columns:
             continue
-        check_flags = pd.Series(pd.NA, index=data.index, dtype="boolean")
+        check_flags = pd.Series(False, index=data.index, dtype=bool)
         for idx, quantity in data[quantity_column].items():
             status = data.at[idx, status_column]
             if is_missing_value(quantity, missing_extra) or is_missing_value(
                 status, missing_extra
             ):
+                check_flags.at[idx] = False
                 continue
             parsed = parse_money(quantity)
             if parsed is None:
+                check_flags.at[idx] = False
                 continue
             flagged = (
                 parsed == 0
@@ -553,6 +678,8 @@ def rules_runtime_source() -> str:
 
     consts = (
         'DEFAULT_MISSING_TOKENS = ' + repr(tuple(DEFAULT_MISSING_TOKENS)) + "\n\n\n"
+        + "_CURRENCY_CODE_PATTERN = " + repr(_CURRENCY_CODE_PATTERN) + "\n\n\n"
+        + "import phonenumbers\n"
         + "import re as _dqt_re\n"
         + "_EMAIL_RE = _dqt_re.compile(" + repr(_EMAIL_RE.pattern) + ")\n\n\n"
     )
@@ -562,6 +689,8 @@ def rules_runtime_source() -> str:
             is_missing_value,
             pd_isna,
             is_valid_email,
+            phone_region_for_country,
+            _parse_phone_number,
             is_valid_phone,
             is_valid_phone_for_country,
             parse_money,

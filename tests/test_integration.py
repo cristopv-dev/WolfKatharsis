@@ -117,14 +117,14 @@ def test_large_csv_within_limit(tmp_path: Path) -> None:
     assert result.components.score == 100.0
 
 
-def test_empty_rows_are_preserved_and_flagged(tmp_path: Path) -> None:
+def test_empty_rows_are_removed_before_analysis(tmp_path: Path) -> None:
     path = tmp_path / "empty_rows.csv"
     path.write_text("a,b\n1,x\n,\n2,y\n", encoding="utf-8")
 
     result = analyze_source(path)
 
-    assert result.rows == 3
-    assert any(
+    assert result.rows == 2
+    assert not any(
         finding.code == "MISSING_VALUES" and finding.column == "a"
         for finding in result.findings
     )

@@ -1,5 +1,5 @@
 name: Reporte de bug
-description: Informar de un error o comportamiento incorrecto del Data Quality Toolkit
+description: Informar de un error o comportamiento incorrecto de WolfKatharsis
 title: "[Bug] "
 body:
   - type: markdown

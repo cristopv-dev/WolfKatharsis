@@ -234,17 +234,14 @@ export default function App() {
         <div className="flex flex-col gap-6">
           {/* Brand */}
           <div className="flex items-start gap-3 pb-4 border-b border-border">
-            <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center shrink-0">
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <rect x="2.5" y="2.5" width="6" height="6" rx="1.5" fill="#FFFFFF" />
-                <rect x="11.5" y="2.5" width="6" height="6" rx="1.5" fill="#FFDBD0" />
-                <rect x="2.5" y="11.5" width="6" height="6" rx="1.5" fill="#FFDBD0" />
-                <rect x="11.5" y="11.5" width="6" height="6" rx="1.5" fill="#FFFFFF" />
-              </svg>
-            </div>
+            <img
+              src="/wolfkatharsis-logo.png"
+              alt=""
+              className="w-10 h-10 object-contain shrink-0"
+            />
             <div className="flex flex-col gap-1 min-w-0">
               <span className="font-display font-bold text-[15px] leading-tight text-ink">
-                Data Quality Toolkit
+                WolfKatharsis
               </span>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[11px] text-ink-muted">v1.0.0</span>
@@ -343,6 +340,36 @@ export default function App() {
                 <span className="text-xs text-ink-muted tabular-nums">
                   {result.rows} filas × {result.columns} columnas · Sin telemetría
                 </span>
+                {Object.keys(result.schema_mapping?.mapping ?? {}).length > 0 && (
+                  <details className="basis-full text-[11px] text-ink-muted">
+                    <summary className="cursor-pointer">
+                      Mapeo semántico local (
+                      {Object.keys(result.schema_mapping?.mapping ?? {}).length} columnas)
+                    </summary>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {Object.entries(result.schema_mapping?.mapping ?? {}).map(
+                        ([source, target]) => {
+                          const confidence = result.schema_mapping?.confidence?.[source];
+                          return (
+                            <code
+                              key={source}
+                              className="rounded border border-border bg-surface-low px-1.5 py-0.5"
+                            >
+                              {source} → {target}
+                              {confidence !== undefined &&
+                                ` (${Math.round(confidence * 100)}%)`}
+                            </code>
+                          );
+                        },
+                      )}
+                    </div>
+                    <span className="mt-1 block">
+                      Inferencia offline · {result.schema_mapping?.method} · cabecera fila{" "}
+                      {result.schema_mapping?.header_row} · resúmenes retirados{" "}
+                      {result.schema_mapping?.summary_rows_removed}
+                    </span>
+                  </details>
+                )}
               </div>
             ) : (
               <span className="font-mono text-xs text-ink-muted">

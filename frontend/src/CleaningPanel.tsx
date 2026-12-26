@@ -123,7 +123,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
   const showSpaces = (s: string) =>
     s.replace(/ /g, '·').replace(/\t/g, '→').replace(/\u00a0/g, '␣')
 
-  const [schemaRulesApplied, setSchemaRulesApplied] = useState<
+  const [, setSchemaRulesApplied] = useState<
     { rule: string; column: string; source: string; evidence: string }[]
   >([])
 
@@ -491,6 +491,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           <p className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2.5 leading-relaxed">
             Los números deben ser numéricos (sumas/promedios) y las fechas deben ser fechas (orden cronológico).
             Ante fechas ambiguas como <code className="font-mono">01/02/2024</code>, elige explícitamente <code className="font-mono">DD/MM/YYYY</code>, <code className="font-mono">MM/DD/YYYY</code> o <code className="font-mono">ISO YYYY-MM-DD</code>.
+            El plan automático prioriza <code className="font-mono">DD/MM/YYYY</code> en <code className="font-mono">created_at</code> y <code className="font-mono">order_date</code>; confirma el locale para otras columnas.
             Estrategias: <strong>flag</strong> (<code className="font-mono">_raw_invalid</code> guarda copia del valor original), <strong>coerce</strong> (deja vacío sin copia) y <strong>report</strong> (solo avisa).
           </p>
         )}

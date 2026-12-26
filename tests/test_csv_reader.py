@@ -48,6 +48,42 @@ def test_read_csv_tab_separator(tmp_path: Path) -> None:
     assert dataset.frame.loc[1, "name"] == "Luis"
 
 
+def test_read_csv_uses_clevercsv_for_broken_quotes(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "complex.csv",
+        'record;label;detail\n'
+        '1;"Ana; María";"dijo "hola" ayer"\n'
+        '2;Luis;"texto normal"\n',
+    )
+
+    dataset = read_table(path, file_name="complex.csv")
+
+    assert dataset.delimiter == ";"
+    assert dataset.frame.iloc[0].tolist() == [
+        "1", "Ana; María", 'dijo "hola" ayer',
+    ]
+    assert dataset.frame.iloc[1].tolist() == ["2", "Luis", "texto normal"]
+
+
+def test_read_csv_falls_back_to_pandas_when_clevercsv_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import clevercsv
+
+    def fail_sniff(self, sample, delimiters=None, verbose=False):
+        raise ValueError("simulated CleverCSV detection failure")
+
+    monkeypatch.setattr(clevercsv.Sniffer, "sniff", fail_sniff)
+    path = _write(tmp_path / "fallback.csv", "record,label\n1,Ana\n2,Luis\n")
+
+    dataset = read_table(path, file_name="fallback.csv")
+
+    assert dataset.delimiter == ","
+    assert dataset.frame.shape == (2, 2)
+    assert dataset.frame.iloc[0].tolist() == ["1", "Ana"]
+
+
 def test_read_csv_empty_file(tmp_path: Path) -> None:
     path = tmp_path / "empty.csv"
     path.write_bytes(b"")

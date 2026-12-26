@@ -1,8 +1,8 @@
-# Reporte de seguridad
+# WolfKatharsis Security Policy
 
 ## Estado actual
 
-Este proyecto es una herramienta **local** de análisis de datos: procesa archivos CSV/XLSX en memoria, no realiza llamadas de red y no envía datos a servicios externos. Este documento describe cómo se tratarán los reportes de vulnerabilidades; no se afirma aquí que exista un soporte de seguridad activo.
+WolfKatharsis es una herramienta **local** de análisis de datos: procesa archivos CSV/XLSX en memoria, no realiza llamadas de red y no envía datos a servicios externos. Este documento describe cómo se tratarán los reportes de vulnerabilidades; no se afirma aquí que exista un soporte de seguridad activo.
 
 ## Cómo informar de una vulnerabilidad
 

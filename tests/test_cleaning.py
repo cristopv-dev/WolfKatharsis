@@ -304,8 +304,8 @@ def _run_generated_script(plan, input_path, tmp_path, tag, delimiter=None):
     [
         (_XLSX_RRHH, ["employee_id", "full_name", "email", "salary_usd", "hire_date",
                        "department", "status", "phone", "country"], "Employees_Raw", 12),
-        (_XLSX_VENTAS, ["order_id", "customer_email", "product_sku", "amount_clp",
-                         "discount_pct", "order_date", "channel", "order_status",
+        (_XLSX_VENTAS, ["order_id", "email", "product_sku", "gross_amount",
+                         "discount_pct", "order_date", "channel", "status",
                          "shipping_city"], "Orders_Raw", 10),
     ],
 )
@@ -348,6 +348,7 @@ def test_datamopa_dual_path_dedup_and_quarantine(tmp_path):
         assert (ds.frame[id_col] == dup_id).sum() == 2
         res = analyze_dataset(ds)
         plan = plan_with_schema(suggest_plan_from_result(res, ds.frame))
+        plan["schema_mapping"] = ds.schema_mapping
         after, stats = run_plan_on_copy(ds.frame, plan)
         assert stats.get("declarative_applied") is True
         assert (after[id_col] == dup_id).sum() == 1
@@ -901,6 +902,13 @@ def test_gross_amount_and_qty_conversion_reconciles_locales_and_flags_only_inval
     from dqt.rules.declarative import load_rules_schema, parse_money
 
     assert parse_money("BAD 123") is None
+    assert parse_money("ARS 1.234,50") == 1234.5
+    assert parse_money("4,800.00 COP") == 4800.0
+    assert parse_money("COP 4.200.000") == 4200000.0
+    assert parse_money("4.200.000 COP") == 4200000.0
+    assert parse_money("BRL 3.450,90") == 3450.9
+    assert parse_money("MXN-250.75") == -250.75
+    assert parse_money("89.990 BRL") == 89990.0
 
     df = pd.DataFrame({
         "gross_amount": [
@@ -934,6 +942,67 @@ def test_gross_amount_and_qty_conversion_reconciles_locales_and_flags_only_inval
         for entry in stats["quarantine"]
         if entry["rule"] == "range:out"
     } == {("gross_amount", "-300.0"), ("qty", "-2.0")}
+
+
+def test_iso_currency_codes_stay_uppercase_in_rules_and_generated_script(
+    tmp_path: Path,
+) -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({"currency": ["Brl", "brl", "Cop", "cop"]})
+    normalized, _quarantine = apply_rules(frame, load_rules_schema())
+    assert normalized["currency"].tolist() == ["BRL", "BRL", "COP", "COP"]
+
+    plan = {
+        "operations": ["standardize_case"],
+        "case_mode": "title",
+        "case_columns": ["currency"],
+    }
+    after, _stats = run_plan_on_copy(frame, plan)
+    assert after["currency"].tolist() == ["BRL", "BRL", "COP", "COP"]
+
+    source = tmp_path / "currency.csv"
+    frame.to_csv(source, index=False)
+    process, output_path, _quarantine_path = _run_generated_script(
+        plan,
+        source,
+        tmp_path,
+        "currency_case",
+    )
+    assert process.returncode == 0, process.stderr
+    generated = pd.read_csv(output_path, dtype=str, keep_default_na=False)
+    assert generated["currency"].tolist() == after["currency"].tolist()
+
+
+def test_generated_script_parses_cop_and_brl_amounts(tmp_path: Path) -> None:
+    from dqt.rules.declarative import load_rules_schema
+
+    frame = pd.DataFrame({
+        "gross_amount": ["COP 4.200.000", "4.200.000 COP", "BRL 3.450,90"],
+        "currency": ["COP", "COP", "BRL"],
+    })
+    plan = {
+        "convert_rules": [
+            {"column": "gross_amount", "target_type": "numeric", "on_error": "flag"},
+        ],
+        "declarative": load_rules_schema(),
+    }
+
+    after, _stats = run_plan_on_copy(frame, plan)
+
+    assert after["gross_amount"].tolist() == [4200000.0, 4200000.0, 3450.9]
+
+    source = tmp_path / "amounts.csv"
+    frame.to_csv(source, index=False)
+    process, output_path, _quarantine_path = _run_generated_script(
+        plan,
+        source,
+        tmp_path,
+        "currency_amounts",
+    )
+    assert process.returncode == 0, process.stderr
+    generated = pd.read_csv(output_path)
+    assert generated["gross_amount"].tolist() == [4200000.0, 4200000.0, 3450.9]
 
 
 def test_missing_datetime_values_do_not_create_raw_invalid_flags() -> None:
@@ -1024,9 +1093,112 @@ def test_currency_outlier_recommendations_use_currency_specific_samples() -> Non
     assert "límite comercial" in recommendation["caution"].lower()
 
 
+def test_currency_outlier_relative_floor_does_not_flag_normal_mxn_amount() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "currency": ["MXN"] * 9,
+        "gross_amount": [
+            100000, 110000, 120000, 130000, 140000, 150000, 160000,
+            245800, 9999999.99,
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="mxn_outliers.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "currency_outliers:gross_amount"
+    )
+    output, _quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["gross_amount_is_currency_outlier"].tolist() == [
+        False, False, False, False, False, False, False, False, True,
+    ]
+    assert any("9999999.99" in sample for sample in recommendation["samples"])
+    assert not any("245800" in sample for sample in recommendation["samples"])
+
+
+def test_currency_outliers_detect_repeated_usd_spike_without_cross_currency_pollution() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "currency": (
+            ["USD"] * 20 + ["ARS"] * 8 + ["MXN"] * 8 + ["COP"] * 8
+        ),
+        "gross_amount": (
+            [str(value) for value in range(100, 900, 100)]
+            + ["9999999.99"] * 12
+            + [str(value) for value in range(1_000_000, 1_800_000, 100_000)]
+            + [str(value) for value in range(10_000, 18_000, 1_000)]
+            + [str(value) for value in range(1_000_000, 1_800_000, 100_000)]
+        ),
+    })
+
+    output, _quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["gross_amount_is_currency_outlier"].iloc[:8].tolist() == [False] * 8
+    assert output["gross_amount_is_currency_outlier"].iloc[8:20].tolist() == [True] * 12
+    assert not output["gross_amount_is_currency_outlier"].iloc[20:].any()
+
+
+def test_dedup_plan_samples_only_keys_that_actually_collide() -> None:
+    frame = pd.DataFrame({
+        "order_id": [
+            "FAC-9901", "FAC-9902", "fac-9902", "fac-9901", "FAC-9903",
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="dedup_samples.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "dedup:order_id"
+    )
+
+    assert recommendation["samples"]
+    assert set(recommendation["samples"]).issubset({
+        "FAC-9901", "FAC-9902", "fac-9902", "fac-9901",
+    })
+    assert "FAC-9903" not in recommendation["samples"]
+
+
+def test_new_currency_codes_and_smb_keep_canonical_case() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "currency": ["  ars  ", "Mxn", "cop", "usd"],
+        "segment": ["  smb  ", "SMB", "smb", "Smb"],
+    })
+
+    output, _quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["currency"].tolist() == ["ARS", "MXN", "COP", "USD"]
+    assert output["segment"].tolist() == ["SMB"] * 4
+
+
+def test_colombia_phone_prefix_matches_country() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "phone": ["+57 310 123 4567", "+57 320 765 4321"],
+        "country": ["Colombia", "CO"],
+    })
+
+    output, quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["country"].tolist() == ["Colombia", "Colombia"]
+    assert output["phone_is_valid"].tolist() == [True, True]
+    assert output["phone_matches_country"].tolist() == [True, True]
+    assert not any(entry["rule"] == "format:phone_country" for entry in quarantine)
+
+
 def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> None:
     from dqt.rules.declarative import (
         apply_rules,
+        is_valid_phone,
         is_valid_phone_for_country,
         load_rules_schema,
         plan_with_schema,
@@ -1034,8 +1206,8 @@ def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> 
 
     frame = pd.DataFrame({
         "phone": [
-            "+56 9 1234 5678",
-            "9 1234 5678",
+            "+56 9 6123 4567",
+            "9 6123 4567",
             "123",
             "+1 212 555 0199",
             "+52 55 1234 5678",
@@ -1044,31 +1216,58 @@ def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> 
             "55 1234 5678",
             "+52 81 2345 6789",
             "+51 987 654 321",
+            "+1 212 555 0199",
+            "+1 212 555 0199",
+            "+1 212 555 0199",
         ],
         "country": [
-            "Chile", "Chile", "Chile", "Chile", "México", "Chile", "Chile",
-            "México", "México", "Perú",
+            "Chile", "Chile", "Chile", "Perú", "México", "Chile", "Chile",
+            "México", "México", "Perú", "Argentina", "Perú", "US",
         ],
     })
     schema = load_rules_schema()
     output, quarantine = apply_rules(frame, schema)
 
     phone_rules = schema["rules"]["phone_country_rules"]
-    assert is_valid_phone_for_country("+56 9 1234 5678", "Chile", phone_rules)
+    assert is_valid_phone("+1 212 555 0199")
+    assert not is_valid_phone("call +1 212 555 0199")
+    assert not is_valid_phone("+56 9 1234 5678", "CL")
+    assert is_valid_phone_for_country(
+        "+1 212 555 0199", "United States", phone_rules
+    )
+    assert is_valid_phone_for_country("+49 30 1234567", "DE", phone_rules)
+    assert not is_valid_phone_for_country(
+        "+49 30 1234567", "United States", phone_rules
+    )
+    assert is_valid_phone_for_country("+56 9 6123 4567", "Chile", phone_rules)
     assert not is_valid_phone_for_country("123", "Chile", phone_rules)
     assert not is_valid_phone_for_country(
         "+1 212 555 0199", "Chile", phone_rules
     )
-    assert output["country"].tolist() == frame["country"].tolist()
+    assert output["phone_is_valid"].iloc[[3, 10, 11, 12]].tolist() == [
+        True, True, True, True,
+    ]
+    assert output["phone_matches_country"].iloc[[3, 10, 11]].tolist() == [
+        False, False, False,
+    ]
+    assert output["phone_matches_country"].iloc[12]
+    assert output["phone_matches_country"].dtype == bool
+    assert output["country"].iloc[12] == "United States"
+    assert output["country"].iloc[:12].tolist() == frame["country"].iloc[:12].tolist()
     assert {
         entry["row"] for entry in quarantine if entry["rule"] == "format:phone"
-    } == {2, 3}
+    } == {2}
+    assert {
+        (entry["row"], entry["severity"])
+        for entry in quarantine
+        if entry["rule"] == "format:phone_country"
+    } == {(3, "warning"), (10, "warning"), (11, "warning")}
     aliases = pd.DataFrame({
-        "country": ["Peru", "Perú", "PE", "Mexico", "México", "MX"],
+        "country": ["Peru", "Perú", "PE", "Mexico", "México", "MX", "US"],
     })
     normalized_aliases, _alias_quarantine = apply_rules(aliases, schema)
     assert normalized_aliases["country"].tolist() == [
-        "Perú", "Perú", "Perú", "México", "México", "México",
+        "Perú", "Perú", "Perú", "México", "México", "México", "United States",
     ]
 
     result = analyze_dataset(
@@ -1078,7 +1277,13 @@ def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> 
     phone_rec = next(
         item for item in plan["recommendations"] if item["rule_id"] == "format:phone"
     )
-    assert "país" in phone_rec["why"].lower()
+    assert "numeración asignada" in phone_rec["why"].lower()
+    country_rec = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "phone_matches_country:phone"
+    )
+    assert country_rec["severity"] == "warning"
+    assert "país" in country_rec["why"].lower()
 
     input_path = tmp_path / "phones.csv"
     frame.to_csv(input_path, index=False)
@@ -1091,6 +1296,18 @@ def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> 
     assert _frames_equal_after_norm(generated, dry_run)
     generated_quarantine = pd.read_csv(quarantine_path)
     assert len(generated_quarantine) == len(dry_stats["quarantine"])
+
+
+def test_phone_country_rules_include_brazil_and_spain() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "phone": ["+55 11 91234 5678", "11912345678", "+34 612 345 678"],
+        "country": ["Brasil", "Brazil", "España"],
+    })
+    output, _quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["phone_matches_country"].tolist() == [True, True, True]
 
 
 def test_ambiguous_dates_use_declared_preference_and_report_invalid_kinds() -> None:
@@ -1232,22 +1449,311 @@ def test_contact_format_flags_cover_email_and_country_phone_errors() -> None:
     from dqt.rules.declarative import apply_rules, load_rules_schema
 
     frame = pd.DataFrame({
-        "email": ["buyer1@empresa.cl", "buyer9@@empresa.cl", "buyer21-sin-arroba", None],
-        "phone": ["+56 9 1234 5678", "123", "912345678", None],
-        "country": ["Chile", "Chile", "Chile", "Chile"],
+        "email": [
+            "buyer1@empresa.cl", "buyer9@@empresa.cl",
+            "buyer21-sin-arroba", None, None,
+        ],
+        "phone": [
+            "+56 9 6123 4567", "123", "9 6123 4567",
+            "+1 212 555 0199", None,
+        ],
+        "country": ["Chile", "Chile", "Chile", "Peru", "Chile"],
     })
 
     output, quarantine = apply_rules(frame, load_rules_schema())
 
     assert output["email_is_valid"].iloc[:3].tolist() == [True, False, False]
-    assert pd.isna(output["email_is_valid"].iloc[3])
-    assert output["phone_is_valid"].iloc[:3].tolist() == [True, False, True]
-    assert pd.isna(output["phone_is_valid"].iloc[3])
+    assert output["email_is_valid"].dtype == bool
+    assert output["email_is_valid"].iloc[3:].tolist() == [False, False]
+    assert output["phone_is_valid"].tolist() == [True, False, True, True, False]
+    assert output["phone_is_valid"].dtype == bool
+    assert output["phone_matches_country"].iloc[:4].tolist() == [
+        True, False, True, False,
+    ]
+    assert output["phone_matches_country"].dtype == bool
+    assert not output["phone_matches_country"].iloc[4]
     assert {
-        (entry["column"], entry["row"])
+        (entry["column"], entry["row"], entry["severity"], entry["rule"])
         for entry in quarantine
-        if entry["rule"] in {"format:email", "format:phone"}
-    } == {("email", 1), ("email", 2), ("phone", 1)}
+        if entry["rule"] in {"format:email", "format:phone", "format:phone_country"}
+    } == {
+        ("email", 1, "error", "format:email"),
+        ("email", 2, "error", "format:email"),
+        ("phone", 1, "error", "format:phone"),
+        ("phone", 3, "warning", "format:phone_country"),
+    }
+
+
+def test_email_double_dots_are_invalid_in_dry_run_and_generated_script(
+    tmp_path: Path,
+) -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "email": [
+            "user.name@example.com",
+            "user..name@example.com",
+            "user@domain..com",
+        ],
+    })
+    schema = load_rules_schema()
+    expected, _quarantine = apply_rules(frame, schema)
+
+    assert expected["email_is_valid"].tolist() == [True, False, False]
+    dry_run, _stats = run_plan_on_copy(frame, {"declarative": schema})
+    assert dry_run["email_is_valid"].tolist() == [True, False, False]
+
+    source = tmp_path / "double_dot_emails.csv"
+    frame.to_csv(source, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        {"declarative": schema}, source, tmp_path, "double_dot_emails"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path)
+    assert generated["email_is_valid"].tolist() == [True, False, False]
+
+
+def test_cross_column_audit_flags_match_generated_script(tmp_path: Path) -> None:
+    frame = pd.DataFrame({
+        "created_at": [
+            "2025-03-10", "2025-03-01", "not-a-date", None,
+        ],
+        "order_date": [
+            "2025-03-09", "2025-03-02", "2025-02-01", None,
+        ],
+        "country": ["Chile", "CL", "México", "Perú"],
+        "currency": ["COP", "CLP", "USD", "PEN"],
+        "status": ["Paid", "Paid", "Pending", "paid"],
+        "gross_amount": [0, 100, -1, "-5"],
+        "full_name": [
+            "Comercializadora Pérez Ltda",
+            "Comercializadora Perez Limitada",
+            "Comercializadora Perez Ltda",
+            None,
+        ],
+    })
+    audit_columns = [
+        "date_chronology_invalid",
+        "country_currency_mismatch",
+        "paid_non_positive_amount",
+        "flag_fuzzy_dup_entity",
+        "unit_price_outlier",
+    ]
+
+    dry_run, _stats = run_plan_on_copy(frame, {})
+
+    assert dry_run["date_chronology_invalid"].tolist() == [
+        True, False, False, False,
+    ]
+    assert dry_run["country_currency_mismatch"].tolist() == [
+        True, False, False, False,
+    ]
+    assert dry_run["paid_non_positive_amount"].tolist() == [
+        True, False, False, True,
+    ]
+    assert dry_run["flag_fuzzy_dup_entity"].tolist() == [
+        True, True, False, False,
+    ]
+    assert dry_run["unit_price_outlier"].tolist() == [False] * 4
+    for column in audit_columns:
+        assert dry_run[column].dtype == bool
+        assert not dry_run[column].isna().any()
+
+    source = tmp_path / "cross_audit.csv"
+    frame.to_csv(source, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        {}, source, tmp_path, "cross_audit"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path)
+    for column in audit_columns:
+        assert generated[column].tolist() == dry_run[column].tolist()
+        assert generated[column].dtype == bool
+        assert not generated[column].isna().any()
+
+
+def test_fix_encoding_is_causal_and_matches_generated_script(tmp_path: Path) -> None:
+    mojibake_peru = "Per\u00c3\u00ba"
+    mojibake_standard = "est\u00c3\u00a1ndar"
+    mojibake_commercial = "Comercializaci\u00c3\u00b3n"
+    frame = pd.DataFrame({
+        "notes": [
+            f" {mojibake_peru} ",
+            f"Despacho   {mojibake_standard}",
+            mojibake_commercial,
+            "Texto limpio",
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="mojibake.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, frame)
+    fix_recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "fix_encoding"
+    )
+    trim_recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "trim_whitespace"
+    )
+    whitespace_recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "normalize_whitespace"
+    )
+
+    assert plan["operations"].index("fix_encoding") < plan["operations"].index(
+        "trim_whitespace"
+    )
+    assert plan["operations"].index("fix_encoding") < plan["operations"].index(
+        "normalize_whitespace"
+    )
+    assert fix_recommendation["columns"] == ["notes"]
+    assert any(
+        mojibake_peru in sample and "Per\u00fa" in sample
+        for sample in fix_recommendation["samples"]
+    )
+    assert any(
+        "Per\u00fa" in sample and mojibake_peru not in sample
+        for sample in trim_recommendation["samples"]
+    )
+    assert any(
+        mojibake_standard not in sample
+        and "Despacho   est\u00e1ndar" in sample.replace("·", " ")
+        for sample in whitespace_recommendation["samples"]
+    )
+    assert "normalize_unicode" not in plan["operations"]
+    assert "normalize_unicode" in {
+        item["rule_id"] for item in plan["skipped_rules"]
+    }
+    assert frame["notes"].tolist() == [
+        f" {mojibake_peru} ",
+        f"Despacho   {mojibake_standard}",
+        mojibake_commercial,
+        "Texto limpio",
+    ]
+
+    dry_run, _stats = run_plan_on_copy(frame, plan)
+    assert dry_run["notes"].tolist() == [
+        "Per\u00fa", "Despacho est\u00e1ndar", "Comercializaci\u00f3n",
+        "Texto limpio",
+    ]
+
+    source = tmp_path / "mojibake.csv"
+    frame.to_csv(source, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        plan, source, tmp_path, "mojibake"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path)
+    assert generated["notes"].tolist() == dry_run["notes"].tolist()
+
+
+def test_fuzzy_entity_normalization_expands_legal_forms_and_blocks_numbers(
+    tmp_path: Path,
+) -> None:
+    from dqt.cleaning import normalize_entity_name
+
+    frame = pd.DataFrame({
+        "country": [
+            "Chile", "Chile", "España", "España", "Colombia", "Colombia",
+        ],
+        "full_name": [
+            "Comercializadora Andina S.A.",
+            "Com. Andina Sociedad Anonima",
+            "Logística Pacífico SpA",
+            "Logistica Pacifico Sociedad por Acciones",
+            "Corporación Regional 12 SpA",
+            "Corporación Regional 19 SpA",
+        ],
+    })
+
+    assert normalize_entity_name(frame["full_name"].iloc[0]) == normalize_entity_name(
+        frame["full_name"].iloc[1]
+    )
+    assert normalize_entity_name(frame["full_name"].iloc[2]) == normalize_entity_name(
+        frame["full_name"].iloc[3]
+    )
+    assert normalize_entity_name(frame["full_name"].iloc[4]) != normalize_entity_name(
+        frame["full_name"].iloc[5]
+    )
+
+    dry_run, _stats = run_plan_on_copy(frame, {})
+    assert dry_run["flag_fuzzy_dup_entity"].tolist() == [
+        True, True, True, True, False, False,
+    ]
+
+    source = tmp_path / "entity_names.csv"
+    frame.to_csv(source, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        {}, source, tmp_path, "entity_names"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path)
+    assert generated["flag_fuzzy_dup_entity"].tolist() == [
+        True, True, True, True, False, False,
+    ]
+
+
+def test_unit_price_outlier_is_currency_grouped_and_script_parity(tmp_path: Path) -> None:
+    frame = pd.DataFrame({
+        "currency": ["USD"] * 9,
+        "gross_amount": [100] * 9,
+        "qty": [1] * 8 + [0.1],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="unit_price.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, frame)
+    recommendation = next(
+        item for item in plan["recommendations"]
+        if item["rule_id"] == "unit_price_outlier"
+    )
+
+    dry_run, _stats = run_plan_on_copy(frame, {})
+    assert dry_run["unit_price_outlier"].tolist() == [
+        False, False, False, False, False, False, False, False, True,
+    ]
+    assert recommendation["severity"] == "warning"
+    assert any("1000.00" in sample for sample in recommendation["samples"])
+
+    source = tmp_path / "unit_price.csv"
+    frame.to_csv(source, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        {}, source, tmp_path, "unit_price"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    generated = pd.read_csv(output_path)
+    assert generated["unit_price_outlier"].tolist() == dry_run[
+        "unit_price_outlier"
+    ].tolist()
+
+
+def test_audit_validation_flags_are_non_nullable_booleans() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "gross_amount": [None],
+        "qty": [None],
+        "currency": [None],
+        "status": [None],
+        "email": [None],
+        "phone": [None],
+        "country": [None],
+    })
+    output, _quarantine = apply_rules(frame, load_rules_schema())
+
+    flag_columns = [
+        "email_is_valid",
+        "phone_is_valid",
+        "phone_matches_country",
+        "gross_amount_is_out_of_range",
+        "qty_is_out_of_range",
+        "gross_amount_is_currency_outlier",
+        "paid_zero_qty_review",
+    ]
+    for column in flag_columns:
+        assert output[column].dtype == bool
+        assert output[column].tolist() == [False]
 
 
 def test_business_anomalies_get_review_flags_and_paid_zero_quantity_warning() -> None:
