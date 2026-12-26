@@ -29,6 +29,7 @@ def _strip_accents(value: str) -> str:
 _BOOL_TRUE = frozenset({"true", "yes", "y", "si", "1", "verdadero"})
 _BOOL_FALSE = frozenset({"false", "no", "n", "0", "falso"})
 _BOOL_ALL = _BOOL_TRUE | _BOOL_FALSE
+_LITERAL_MISSING_SENTINELS = frozenset({"null", "n/a", "tbd"})
 
 
 def _parse_bool_token(value: Any) -> bool | None:
@@ -576,7 +577,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         })
 
     # ------------------------------------------------------------------
-    # Schema-driven rules (from schema.json v1.1.0)
+    # Schema-driven rules (from schema.json v1.2.0)
     # These are NOT heuristic/evidence-based; they come from the versioned
     # declarative schema and are applied by apply_rules() in the pipeline.
     # We surface them here so the UI can show "these rules also apply".
@@ -616,7 +617,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "order": order,
                     "rule_id": f"convert_types:{_ncol}",
                     "columns": [_ncol],
-                    "evidence": f"El schema v1.1.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
+                    "evidence": f"El schema v1.2.0 declara «{_ncol}» como numérico (moneda: {_nspec.get('currency', '?')}); los valores corrientes en texto se parsean con parse_money",
                     "samples": [],
                     "why": f"Regla del schema declarativo ({_nspec.get('rule', 'numeric')}). El motor la aplica antes de rangos/dedup.",
                     "caution": "Valores no parseables quedan en " + f"{_ncol}_raw_invalid",
@@ -651,14 +652,29 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     if len(out_of_range_samples) < 3 and s not in out_of_range_samples:
                         out_of_range_samples.append(s)
             if out_of_range_count:
+                _range_action = _rspec.get(
+                    "on_violation", _rspec.get("on_error", "quarantine")
+                )
+                _is_review = _range_action == "review"
                 recommendations.append({
                     "order": order,
                     "rule_id": f"range_out:{_rcol}",
                     "columns": [_rcol],
                     "evidence": f"{_pl(out_of_range_count, 'valor fuera de rango', 'valores fuera de rango')} en «{_rcol}» (min={_min}, max={_max or '∞'})",
                     "samples": out_of_range_samples,
-                    "why": f"El schema v1.1.0 define rango para «{_rcol}» con on_error={_rspec.get('on_error', 'quarantine')}; los valores fuera de rango van a cuarentena.",
-                    "caution": None,
+                    "severity": "warning" if _is_review else "error",
+                    "why": (
+                        f"El límite de «{_rcol}» detecta una anomalía para revisión de negocio; "
+                        "un negativo puede representar una devolución o nota de crédito y no "
+                        "es, por sí mismo, un error de formato."
+                        if _is_review
+                        else f"El schema v1.2.0 define rango para «{_rcol}» con on_error={_range_action}; los valores fuera de rango van a cuarentena."
+                    ),
+                    "caution": (
+                        "Confirmar la política contable antes de corregir o excluir estos valores."
+                        if _is_review
+                        else None
+                    ),
                 })
                 order += 1
                 schema_rules_applied.append({
@@ -696,7 +712,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                     "columns": [_fcol],
                     "evidence": f"{_pl(bad_count, 'valor inválido', 'valores inválidos')} de formato «{_ftype}» en «{_fcol}»",
                     "samples": bad_samples,
-                    "why": f"El schema v1.1.0 define validación de {_ftype} para «{_fcol}»; los valores inválidos van a cuarentena.",
+                    "why": f"El schema v1.2.0 define validación de {_ftype} para «{_fcol}»; los valores inválidos van a cuarentena.",
                     "caution": None,
                 })
                 order += 1
@@ -737,7 +753,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                         "columns": [_dk],
                         "evidence": f"{_pl(dup_folded, 'duplicado casefold', 'duplicados casefold')} en «{_dk}» (normalización: {_dedup_normalize})",
                         "samples": _dup_samples,
-                        "why": f"El schema v1.1.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
+                        "why": f"El schema v1.2.0 usa «{_dk}» como clave de deduplicación con normalización «{_dedup_normalize}»; las filas duplicadas se eliminan (keep={_dedup_spec.get('keep', 'first')}).",
                         "caution": None,
                     })
                     order += 1
@@ -813,6 +829,26 @@ def run_plan_on_copy(
     columns_added: list[str] = []
     columns_removed: list[str] = []
     conversion_errors: list[dict[str, Any]] = []
+
+    has_cleaning_actions = bool(
+        ops
+        or convert_rules
+        or missing_rules
+        or drop_duplicates
+        or flag_key_subsets
+        or drop_constant_columns
+        or plan.get("declarative")
+    )
+    if has_cleaning_actions:
+        for column in after.columns:
+            after[column] = after[column].map(
+                lambda value: (
+                    None
+                    if isinstance(value, str)
+                    and value.strip().casefold() in _LITERAL_MISSING_SENTINELS
+                    else value
+                )
+            )
 
     text_cols = [
         c
@@ -1091,6 +1127,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "  D: extra duplicate rows / total rows (weight 0.30)",
         "  T: invalid type cells / total cells (weight 0.35)",
         "  C: format consistency cells / total cells (weight 0.10)",
+        "CSV outputs use UTF-8 BOM; optional third argument selects ',' or ';'.",
         '"""',
         "from typing import Any, Literal, Sequence",
         "import re",
@@ -1100,6 +1137,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "",
         f"INPUT_PATH = sys.argv[1] if len(sys.argv) > 1 else {input_file!r}",
         'OUTPUT_PATH = sys.argv[2] if len(sys.argv) > 2 else "cleaned_output.csv"',
+        'OUTPUT_DELIMITER = sys.argv[3] if len(sys.argv) > 3 else ","',
+        'if OUTPUT_DELIMITER not in (",", ";"):',
+        '    raise SystemExit("El delimitador CSV debe ser \',\' o \';\'.")',
         "",
         "# --- shared layout detection (byte-identical to the readers) ---",
         *layout_source.splitlines(),
@@ -1154,6 +1194,22 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "text_cols = [c for c in df_clean.columns if pd.api.types.is_string_dtype(df_clean[c]) or df_clean[c].dtype == object]",
         "",
     ]
+
+    if (
+        ops
+        or convert_rules
+        or missing_rules
+        or drop_duplicates
+        or flag_key_subsets
+        or drop_constant_columns
+        or has_declarative
+    ):
+        lines += [
+            "_DQT_LITERAL_MISSING_SENTINELS = ('n/a', 'null', 'tbd')",
+            "for _col in df_clean.columns:",
+            "    df_clean[_col] = df_clean[_col].map(lambda v: None if isinstance(v, str) and v.strip().casefold() in _DQT_LITERAL_MISSING_SENTINELS else v)",
+            "",
+        ]
 
     if "trim_whitespace" in ops:
         lines += [
@@ -1364,13 +1420,13 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
             "    import os as _os",
             "    _base, _ext = _os.path.splitext(OUTPUT_PATH)",
             "    _q_path = _base + '_quarantine' + _ext",
-            "    pd.DataFrame(quarantine).to_csv(_q_path, index=False, quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
+            "    pd.DataFrame(quarantine).to_csv(_q_path, index=False, sep=OUTPUT_DELIMITER, encoding='utf-8-sig', quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
             f'    print(f"Quarantine: {{len(quarantine)}} entries -> {{_q_path}}")',
             "",
         ]
 
     lines += [
-        "df_clean.to_csv(OUTPUT_PATH, index=False, quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
+        "df_clean.to_csv(OUTPUT_PATH, index=False, sep=OUTPUT_DELIMITER, encoding='utf-8-sig', quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
         'print(f"Saved {OUTPUT_PATH} ({len(df_clean)} rows x {df_clean.shape[1]} cols)")',
     ]
     return "\n".join(lines)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -381,16 +381,19 @@ def export_excel() -> Response:
 
 
 @app.get("/api/export/cleaned")
-def export_cleaned_csv() -> Response:
+def export_cleaned_csv(delimiter: Literal[",", ";"] = ",") -> Response:
     import csv as _csv
 
     frame = _STATE["frame"]
     result = _STATE["result"]
     if frame is None or result is None:
         raise HTTPException(status_code=404, detail="No hay un dataset cargado.")
+    if delimiter not in (",", ";"):
+        raise HTTPException(status_code=400, detail="El delimitador CSV debe ser ',' o ';'.")
     stem = Path(result.file_name).stem
     csv_bytes = frame.to_csv(
         index=False,
+        sep=delimiter,
         quoting=_csv.QUOTE_MINIMAL,
         lineterminator="\n",
     ).encode("utf-8-sig")

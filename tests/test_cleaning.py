@@ -192,6 +192,7 @@ def test_csv_rfc4180_quoting_with_commas() -> None:
     import csv
     import io
     import api_server
+    from fastapi import HTTPException
 
     df = pd.DataFrame({
         "employee_id": ["EMP-001", "EMP-002", "EMP-003"],
@@ -210,6 +211,19 @@ def test_csv_rfc4180_quoting_with_commas() -> None:
         assert len(row) == 3, f"Broken CSV row: {row}"
     assert rows[1][1] == "$2,100,000"
     assert rows[2][1] == "1.500,50"
+    assert resp.body.startswith(b"\xef\xbb\xbf")
+
+    regional = api_server.export_cleaned_csv(delimiter=";")
+    assert regional.body.startswith(b"\xef\xbb\xbf")
+    regional_rows = list(csv.reader(
+        io.StringIO(regional.body.decode("utf-8-sig")), delimiter=";"
+    ))
+    assert len(regional_rows) == 4
+    assert all(len(row) == 3 for row in regional_rows)
+    assert regional_rows[1][1] == "$2,100,000"
+    with pytest.raises(HTTPException) as invalid_delimiter:
+        api_server.export_cleaned_csv(delimiter="|")
+    assert invalid_delimiter.value.status_code == 400
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +278,7 @@ def _frames_equal_after_norm(script_df, dry_df):
     return _norm_cells(script_df) == _norm_cells(dry_df)
 
 
-def _run_generated_script(plan, input_path, tmp_path, tag):
+def _run_generated_script(plan, input_path, tmp_path, tag, delimiter=None):
     """Execute generate_python_script() end-to-end; return (exit, out_csv, quarantine_csv)."""
     import subprocess
     import sys
@@ -272,8 +286,11 @@ def _run_generated_script(plan, input_path, tmp_path, tag):
     py_file = Path(tmp_path) / f"{tag}_pipe.py"
     out_csv = Path(tmp_path) / f"{tag}_clean.csv"
     py_file.write_text(generate_python_script(plan, input_file=str(input_path)), encoding="utf-8")
+    command = [sys.executable, str(py_file), str(input_path), str(out_csv)]
+    if delimiter is not None:
+        command.append(delimiter)
     proc = subprocess.run(
-        [sys.executable, str(py_file), str(input_path), str(out_csv)],
+        command,
         capture_output=True,
         text=True,
         timeout=180,
@@ -530,8 +547,8 @@ def test_dedup_key_columns_schema_covers_new_benchmark_ids() -> None:
 
 
 def test_currency_catalog_and_new_ranges_in_schema() -> None:
-    """schema.json v1.1: currency catalog + ranges for gross_amount/ltv_usd/
-    weight_kg/qty/packages/amount_usd; negative gross_amount quarantined."""
+    """schema.json v1.2: currency catalog + ranges for gross_amount/ltv_usd/
+    weight_kg/qty/packages/amount_usd; sales negatives are review warnings."""
 
     from dqt.rules.declarative import apply_rules, load_rules_schema
 
@@ -549,7 +566,138 @@ def test_currency_catalog_and_new_ranges_in_schema() -> None:
     out, q = apply_rules(df, schema)
     cur = out["currency"].tolist()
     assert cur == ["CLP", "USD"], cur
-    assert any(str(e.get("rule")) == "range:out" and e.get("column") == "gross_amount" for e in q), q
+    assert any(
+        e.get("rule") == "range:out"
+        and e.get("column") == "gross_amount"
+        and e.get("severity") == "warning"
+        for e in q
+    ), q
+
+
+def test_sales_negative_ranges_are_reviewable_not_extractable_format_errors() -> None:
+    from dqt.cleaning import suggest_plan_from_result
+    from dqt.models import Dataset
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "invoice_id": ["CREDIT-1", "BAD-2", "SALE-3"],
+        "gross_amount": ["-300.00", "not-a-number", "100.00"],
+        "qty": ["-2", "1", "3"],
+    })
+    schema = load_rules_schema()
+
+    output, quarantine = apply_rules(frame, schema, quarantine_mode="extract")
+
+    assert output["invoice_id"].tolist() == ["CREDIT-1", "SALE-3"]
+    assert output["gross_amount"].tolist() == [-300.0, 100.0]
+    assert any(
+        entry["row"] == 0
+        and entry["column"] == "gross_amount"
+        and entry["rule"] == "range:out"
+        and entry["severity"] == "warning"
+        for entry in quarantine
+    ), quarantine
+    assert any(
+        entry["row"] == 0
+        and entry["column"] == "qty"
+        and entry["rule"] == "range:out"
+        and entry["severity"] == "warning"
+        for entry in quarantine
+    ), quarantine
+    assert any(
+        entry["row"] == 1
+        and entry["column"] == "gross_amount"
+        and entry["rule"] == "range:parse"
+        and entry["severity"] == "error"
+        for entry in quarantine
+    ), quarantine
+
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="sales.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, frame)
+    recommendations = {
+        item["rule_id"]: item for item in plan["recommendations"]
+    }
+    for column in ("gross_amount", "qty"):
+        recommendation = recommendations[f"range_out:{column}"]
+        assert recommendation["severity"] == "warning"
+        assert "revisión de negocio" in recommendation["why"].lower()
+
+
+def test_edge_cases_workbook_plan_matches_generated_script(tmp_path) -> None:
+    from openpyxl import Workbook
+
+    from dqt.ingestion import read_table
+    from dqt.rules.declarative import apply_rules, plan_with_schema
+
+    workbook_path = tmp_path / "edge_cases.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "edge_cases"
+    sheet.merge_cells("A1:G1")
+    sheet["A1"] = "Pruebas difíciles de ventas"
+    sheet["A2"] = "Encabezados desplazados, Unicode y montos mixtos"
+    sheet.append([])
+    sheet.append([
+        "case_id",
+        "gross_amount",
+        "qty",
+        "currency",
+        "created_at",
+        "full_name",
+        "notes",
+    ])
+    sheet.append([
+        "E1", "$4,800.00", "-15.0", "USD", "2026-02-30", "Ｍａｒíａ ✨", "emoji 🍎, comma",
+    ])
+    sheet.append([
+        "E2", "4.800,00", "0.0", "CLP", "12/04/2025", "Ana 🧭", "nota",
+    ])
+    sheet.append([
+        "E3", "12,350,50", "2.50", "CLP", "2025-04-12", "José", "texto",
+    ])
+    sheet.append([
+        "E4", "CLP 89.990", "4", "EUR", "2025.04.12", "Zoë", "fin",
+    ])
+    workbook.save(workbook_path)
+    workbook.close()
+
+    dataset = read_table(str(workbook_path), file_name=workbook_path.name)
+    assert dataset.sheet == "edge_cases"
+    assert dataset.excel_structure.merged_range_count == 1
+    assert dataset.frame["case_id"].tolist() == ["E1", "E2", "E3", "E4"]
+
+    result = analyze_dataset(dataset)
+    plan = plan_with_schema(suggest_plan_from_result(result, dataset.frame))
+    plan["sheet_name"] = dataset.sheet
+    after, _stats = run_plan_on_copy(dataset.frame, plan)
+    rules_output, rules_quarantine = apply_rules(
+        dataset.frame, plan["declarative"]
+    )
+
+    assert after["gross_amount"].tolist() == [4800.0, 4800.0, 12350.5, 89990.0]
+    assert after["qty"].tolist() == [-15.0, 0.0, 2.5, 4.0]
+    assert after["full_name"].tolist()[1] == "Ana 🧭"
+    assert rules_output["gross_amount"].tolist() == after["gross_amount"].tolist()
+    assert rules_output["qty"].tolist() == after["qty"].tolist()
+    def warning_signature(entries):
+        return sorted(
+            (entry["row"], entry["column"], entry["rule"], entry["severity"])
+            for entry in entries
+            if entry["rule"] == "range:out"
+        )
+
+    assert warning_signature(rules_quarantine) == warning_signature(
+        _stats["quarantine"]
+    )
+
+    proc, out_csv, _quarantine_csv = _run_generated_script(
+        plan, workbook_path, tmp_path, "edge_cases"
+    )
+    assert proc.returncode == 0, proc.stderr[-500:]
+    script_frame = pd.read_csv(out_csv, dtype=str, keep_default_na=False)
+    assert _frames_equal_after_norm(script_frame, after)
 
 
 # ---------------------------------------------------------------------------
@@ -707,6 +855,48 @@ def test_literal_missing_sentinels_survive_case_normalization_until_missing_hand
     assert "qty_raw_invalid" not in after.columns
 
 
+def test_sentinels_are_cleared_before_case_and_missing_indicators_stay_true(tmp_path) -> None:
+    from dqt.rules.declarative import load_rules_schema
+
+    df = pd.DataFrame({
+        "segment": ["TBD", "enterprise"],
+        "country": ["N/A", "Chile"],
+        "channel": ["Tbd", "web"],
+        "currency": ["Null", "CLP"],
+        "phone": ["NULL", "+56 9 1234 5678"],
+        "full_name": ["N/A", "Ana Pérez"],
+        "notes": ["TBD", "una nota"],
+    })
+    plan = {
+        "operations": ["standardize_case"],
+        "case_mode": "title",
+        "case_columns": list(df.columns),
+        "missing_rules": [
+            {"column": col, "strategy": "indicator"}
+            for col in ("channel", "currency", "segment")
+        ],
+        "declarative": load_rules_schema(),
+    }
+
+    after, _stats = run_plan_on_copy(df, plan)
+
+    for column in df.columns:
+        assert pd.isna(after[column].iloc[0]), column
+    for column in ("channel", "currency", "segment"):
+        assert bool(after[f"{column}_is_missing"].iloc[0])
+        assert not bool(after[f"{column}_is_missing"].iloc[1])
+    assert after["full_name"].iloc[1] == "Ana Pérez"
+
+    input_path = tmp_path / "sentinels.csv"
+    df.to_csv(input_path, index=False)
+    proc, output_path, _quarantine_path = _run_generated_script(
+        plan, input_path, tmp_path, "sentinel_cleanup"
+    )
+    assert proc.returncode == 0, proc.stderr
+    generated = pd.read_csv(output_path, dtype=str, keep_default_na=False)
+    assert _frames_equal_after_norm(generated, after)
+
+
 def test_gross_amount_and_qty_conversion_reconciles_locales_and_flags_only_invalid_values() -> None:
     from dqt.rules.declarative import load_rules_schema, parse_money
 
@@ -795,10 +985,14 @@ def test_generated_script_matches_dry_run_for_numeric_dates_and_declarative_runt
     input_path = tmp_path / "input.csv"
     df.to_csv(input_path, index=False)
 
-    proc, output_path, _quarantine_path = _run_generated_script(
-        plan, input_path, tmp_path, "locale_date_runtime"
+    proc, output_path, quarantine_path = _run_generated_script(
+        plan, input_path, tmp_path, "locale_date_runtime", delimiter=";"
     )
 
     assert proc.returncode == 0, proc.stderr
-    generated = pd.read_csv(output_path, dtype=str, keep_default_na=False)
+    assert output_path.read_bytes().startswith(b"\xef\xbb\xbf")
+    generated = pd.read_csv(output_path, sep=";", dtype=str, keep_default_na=False)
     assert _frames_equal_after_norm(generated, dry_run)
+    assert quarantine_path.exists()
+    assert quarantine_path.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert len(pd.read_csv(quarantine_path, sep=";")) > 0

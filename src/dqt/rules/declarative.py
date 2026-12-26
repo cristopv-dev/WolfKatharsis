@@ -179,8 +179,8 @@ def apply_rules(
 
     quarantine_mode:
       - "audit" (default): rows kept in main output, errors logged in quarantine list.
-      - "extract": rows with format/range errors are removed from main output
-        and collected into quarantine.
+      - "extract": rows with format errors and quarantinable range violations are
+        removed from main output and collected into quarantine.
     """
     import pandas as pd
 
@@ -243,7 +243,7 @@ def apply_rules(
     for column, spec in ranges.items():
         if column not in data.columns:
             continue
-        how = spec.get("on_error", "quarantine")
+        how = spec.get("on_violation", spec.get("on_error", "quarantine"))
         for idx, raw in data[column].items():
             if is_missing_value(raw, missing_extra):
                 continue
@@ -256,10 +256,16 @@ def apply_rules(
             lo, hi = spec.get("min"), spec.get("max")
             out = (lo is not None and parsed < lo) or (hi is not None and parsed > hi)
             if out:
-                if how == "quarantine":
+                if how == "review":
+                    _note(idx, column, raw, "range:out", "warning")
+                elif how == "quarantine":
                     _note(idx, column, raw, "range:out", "error")
                     if quarantine_mode == "extract":
                         rows_to_extract.add(idx)
+                else:
+                    raise ValueError(
+                        f"Acción de rango no admitida para «{column}»: {how!r}."
+                    )
 
     if quarantine_mode == "extract" and rows_to_extract:
         data = data.drop(index=list(rows_to_extract)).copy()

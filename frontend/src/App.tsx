@@ -83,6 +83,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const [cleanedApplied, setCleanedApplied] = useState<boolean>(false)
+  const [csvDelimiter, setCsvDelimiter] = useState<';' | ','>(';')
 
   const refreshAux = async () => {
     try {
@@ -933,8 +934,20 @@ export default function App() {
                 {' '}— donde <strong>N</strong> es proporción de celdas faltantes (25%), <strong>D</strong> filas duplicadas extra (30%), <strong>T</strong> tipos inválidos (35%) y <strong>C</strong> inconsistencias de formato (10%).
               </div>
               <div className="flex flex-wrap gap-3">
+                <label className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-ink">
+                  CSV para Excel (UTF-8 con BOM)
+                  <select
+                    aria-label="Delimitador del CSV"
+                    value={csvDelimiter}
+                    onChange={(event) => setCsvDelimiter(event.target.value === ';' ? ';' : ',')}
+                    className="rounded border border-border bg-surface px-2 py-1"
+                  >
+                    <option value=";">Punto y coma (;)</option>
+                    <option value=",">Coma (,)</option>
+                  </select>
+                </label>
                 <a
-                  href={result ? '/api/export/cleaned' : undefined}
+                  href={result ? `/api/export/cleaned?delimiter=${encodeURIComponent(csvDelimiter)}` : undefined}
                   download
                   className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-md text-sm font-semibold ${
                     result

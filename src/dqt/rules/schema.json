@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
-  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. Same contract in dry-run and generated script. dedup.normalize: 'casefold' (default; ORD-1003 == ord-1003) or 'none' (exact match, for case-sensitive key domains). v1.1.0: added currency/segment catalogs, ranges for the 6 benchmark files (gross_amount, ltv_usd, weight_kg, qty, packages, amount_usd), dedup key_columns for emp_id/order_id/sku/invoice_id/shipment_id/lead_id.",
+  "version": "1.2.0",
+  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. Same contract in dry-run and generated script. dedup.normalize: 'casefold' (default; ORD-1003 == ord-1003) or 'none' (exact match, for case-sensitive key domains). v1.2.0 adds review warnings for negative sales values in gross_amount and qty; v1.1.0 added currency/segment catalogs, ranges for the 6 benchmark files (gross_amount, ltv_usd, weight_kg, qty, packages, amount_usd), dedup key_columns for emp_id/order_id/sku/invoice_id/shipment_id/lead_id.",
   "rules": {
     "catalogs": {
       "department": {
@@ -129,12 +129,12 @@
     },
     "ranges": {
       "salary_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
-      "gross_amount": {"min": 0, "currency": "CLP", "on_error": "quarantine"},
+      "gross_amount": {"min": 0, "currency": "CLP", "on_error": "quarantine", "on_violation": "review"},
       "ltv_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
       "amount_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
       "amount_clp": {"min": 0, "currency": "CLP", "on_error": "quarantine"},
       "weight_kg": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
-      "qty": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
+      "qty": {"min": 0, "currency": "NONE", "on_error": "quarantine", "on_violation": "review"},
       "packages": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
       "discount_pct": {"min": 0, "max": 100, "currency": "NONE", "on_error": "quarantine"}
     },
