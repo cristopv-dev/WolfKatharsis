@@ -41,7 +41,13 @@ The original input is not overwritten. Cleaning operations run on a copy, and au
 - Node.js and npm (to build the web interface)
 - [uv](https://docs.astral.sh/uv/) is recommended; pip is also supported
 
-Install dependencies and build the frontend:
+### Windows: one-click start
+
+After cloning the repository, double-click `Iniciar_WolfKatharsis.bat`. On first run, it automatically creates the `.venv` environment, installs the web dependencies, installs the frontend packages, and builds the frontend. Subsequent launches start the application directly.
+
+### Manual setup with uv
+
+Use these commands on Linux/macOS or when setting up a development environment:
 
 ```powershell
 uv sync --extra web
@@ -55,9 +61,9 @@ Start the local web application:
 uv run python launch_dqt.py
 ```
 
-On Windows, the same launcher is available by double-clicking `Iniciar_WolfKatharsis.bat`.
-
 ### Install with pip
+
+Alternatively, use pip on Linux/macOS or in a development environment:
 
 ```powershell
 python -m pip install -e ".[web]"
