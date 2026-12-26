@@ -1093,7 +1093,7 @@ def test_phone_validation_uses_country_context_and_country_aliases(tmp_path) -> 
     assert len(generated_quarantine) == len(dry_stats["quarantine"])
 
 
-def test_ambiguous_dates_require_preference_and_report_invalid_kinds() -> None:
+def test_ambiguous_dates_use_declared_preference_and_report_invalid_kinds() -> None:
     from dqt.cleaning import _parse_strict_date
 
     frame = pd.DataFrame({
@@ -1113,17 +1113,18 @@ def test_ambiguous_dates_require_preference_and_report_invalid_kinds() -> None:
     plan = suggest_plan_from_result(result, frame)
     recommendation = next(
         item for item in plan["recommendations"]
-        if item["rule_id"] == "date_preference:created_at"
+        if item["rule_id"] == "convert_types:created_at"
     )
 
-    assert not any(
-        rule["column"] == "created_at" and rule["target_type"] == "datetime"
-        for rule in plan["convert_rules"]
+    date_rule = next(
+        rule for rule in plan["convert_rules"]
+        if rule["column"] == "created_at" and rule["target_type"] == "datetime"
     )
+    assert date_rule["dayfirst"] is True
     assert "2 ambiguas" in recommendation["evidence"]
     assert "1 imposible" in recommendation["evidence"]
     assert "1 texto no fecha" in recommendation["evidence"]
-    assert "preferencia" in recommendation["why"].lower()
+    assert "DD/MM" in recommendation["evidence"]
     assert _parse_strict_date("2025.04.12", dayfirst=True) == "2025-04-12"
 
 
@@ -1154,3 +1155,150 @@ def test_repeated_person_names_are_homonymy_warnings_not_key_duplicates() -> Non
     assert "6 ocurrencias" in recommendation["evidence"]
     assert recommendation["severity"] == "warning"
     assert "no se deduplica" in recommendation["why"].lower()
+
+
+def test_configured_dates_convert_to_iso_and_keep_invalid_values_flagged() -> None:
+    frame = pd.DataFrame({
+        "created_at": [
+            "04/12/2025",
+            "2025.04.12",
+            "2024-12-05",
+            "2026-13-01",
+            "2026-02-29",
+            "2026-02-30",
+            "not-a-date",
+        ],
+        "order_date": [
+            "12/04/2025",
+            "2025.04.12",
+            "2024-12-05",
+            "2026-13-01",
+            "2026-02-29",
+            "2026-02-30",
+            "not-a-date",
+        ],
+    })
+    result = analyze_dataset(
+        Dataset(frame=frame, file_name="date_retest.csv", source_type="csv", sheet=None)
+    )
+
+    plan = suggest_plan_from_result(result, frame)
+    date_rules = {
+        rule["column"]: rule
+        for rule in plan["convert_rules"]
+        if rule["target_type"] == "datetime"
+    }
+    assert date_rules["created_at"]["dayfirst"] is True
+    assert date_rules["order_date"]["dayfirst"] is True
+
+    after, stats = run_plan_on_copy(frame, plan)
+    for column in ("created_at", "order_date"):
+        assert after[column].iloc[:3].tolist() == [
+            "2025-12-04" if column == "created_at" else "2025-04-12",
+            "2025-04-12",
+            "2024-12-05",
+        ]
+        assert after[column].iloc[3:].isna().all()
+        assert after[f"{column}_raw_invalid"].iloc[3:].tolist() == [
+            "2026-13-01", "2026-02-29", "2026-02-30", "not-a-date",
+        ]
+    assert len(stats["conversion_errors"]) == 8
+
+
+def test_missing_order_ids_are_all_retained_with_missing_flags() -> None:
+    from dqt.rules.declarative import load_rules_schema
+
+    frame = pd.DataFrame({
+        "order_id": ["", None, "N/A", "Vta-9001", "vta-9001"],
+        "customer_id": ["Cli-007", "Cli-019", "Cli-044", "Cli-001", "Cli-025"],
+    })
+    plan = {
+        "missing_rules": [{"column": "order_id", "strategy": "indicator"}],
+        "declarative": load_rules_schema(),
+    }
+
+    after, stats = run_plan_on_copy(frame, plan)
+
+    assert len(after) == 4
+    assert after["customer_id"].tolist()[:3] == ["Cli-007", "Cli-019", "Cli-044"]
+    assert after["order_id_is_missing"].iloc[:3].all()
+    assert not after["order_id_is_missing"].iloc[3]
+    assert [
+        entry["rule"] for entry in stats["quarantine"] if entry["rule"] == "dedup:key"
+    ] == ["dedup:key"]
+
+
+def test_contact_format_flags_cover_email_and_country_phone_errors() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "email": ["buyer1@empresa.cl", "buyer9@@empresa.cl", "buyer21-sin-arroba", None],
+        "phone": ["+56 9 1234 5678", "123", "912345678", None],
+        "country": ["Chile", "Chile", "Chile", "Chile"],
+    })
+
+    output, quarantine = apply_rules(frame, load_rules_schema())
+
+    assert output["email_is_valid"].iloc[:3].tolist() == [True, False, False]
+    assert pd.isna(output["email_is_valid"].iloc[3])
+    assert output["phone_is_valid"].iloc[:3].tolist() == [True, False, True]
+    assert pd.isna(output["phone_is_valid"].iloc[3])
+    assert {
+        (entry["column"], entry["row"])
+        for entry in quarantine
+        if entry["rule"] in {"format:email", "format:phone"}
+    } == {("email", 1), ("email", 2), ("phone", 1)}
+
+
+def test_business_anomalies_get_review_flags_and_paid_zero_quantity_warning() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "gross_amount": [
+            "-300", "100000", "110000", "120000", "130000",
+            "140000", "150000", "160000", "9999999.99",
+        ],
+        "qty": ["-2", "0", "1", "2", "3", "4", "5", "6", "7"],
+        "currency": ["CLP"] * 9,
+        "status": ["paid"] * 9,
+    })
+
+    output, quarantine = apply_rules(frame, load_rules_schema())
+
+    assert bool(output["gross_amount_is_out_of_range"].iloc[0])
+    assert bool(output["qty_is_out_of_range"].iloc[0])
+    assert bool(output["paid_zero_qty_review"].iloc[1])
+    assert bool(output["gross_amount_is_currency_outlier"].iloc[8])
+    assert not bool(output["gross_amount_is_currency_outlier"].iloc[1])
+    assert {
+        (entry["rule"], entry["row"], entry["severity"])
+        for entry in quarantine
+        if entry["severity"] == "warning"
+    } >= {
+        ("range:out", 0, "warning"),
+        ("business:paid_zero_qty", 1, "warning"),
+        ("currency:outlier", 8, "warning"),
+    }
+
+
+def test_status_channel_catalogs_and_notes_whitespace_preserve_unicode() -> None:
+    from dqt.rules.declarative import apply_rules, load_rules_schema
+
+    frame = pd.DataFrame({
+        "channel": ["B2B", "b2b", "Retail", "web", "WEB"],
+        "status": ["Pending", "pending", "paid", "PAID", "cancelled"],
+    })
+    normalized, _quarantine = apply_rules(frame, load_rules_schema())
+    assert normalized["channel"].tolist() == ["B2B", "B2B", "Retail", "Web", "Web"]
+    assert normalized["status"].tolist() == [
+        "Pending", "Pending", "Paid", "Paid", "Cancelled",
+    ]
+
+    notes_frame = pd.DataFrame({"notes": ["espacio  doble 📦", "texto normal"]})
+    result = analyze_dataset(
+        Dataset(frame=notes_frame, file_name="notes.csv", source_type="csv", sheet=None)
+    )
+    plan = suggest_plan_from_result(result, notes_frame)
+    after, _stats = run_plan_on_copy(notes_frame, plan)
+    assert "normalize_whitespace" in plan["operations"]
+    assert after["notes"].tolist() == ["espacio doble 📦", "texto normal"]

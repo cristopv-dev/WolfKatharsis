@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. Same contract in dry-run and generated script. v1.3.0 adds empirical per-currency outlier review, configurable country phone rules, and homonymy review thresholds. v1.2.0 classifies negative sales values as review warnings; v1.1.0 added catalogs, ranges, and dedup keys.",
+  "version": "1.4.0",
+  "description": "DataMopa declarative rules schema — single source of truth for cleaning rules. v1.4.0 adds declared date preferences, primary-key missing safety, and audit flags for format/business checks. v1.3.0 added empirical currency outliers, country phone rules, and homonymy thresholds.",
   "rules": {
     "catalogs": {
       "department": {
@@ -33,26 +33,27 @@
           "pendiente": "Pending",
           "on_leave": "On_Leave",
           "terminated": "Terminated",
-          "paid": "paid",
-          "pago": "paid",
-          "pagado": "paid",
-          "refunded": "refunded",
-          "shipped": "shipped",
-          "cancelled": "cancelled",
-          "cancelado": "cancelled",
+          "paid": "Paid",
+          "pago": "Paid",
+          "pagado": "Paid",
+          "refunded": "Refunded",
+          "shipped": "Shipped",
+          "cancelled": "Cancelled",
+          "cancelado": "Cancelled",
           "completed": "Completed",
           "completado": "Completed",
-          "ok": "ok",
-          "review": "review",
-          "damaged": "damaged",
-          "delivered": "delivered",
-          "entregado": "delivered",
-          "in_transit": "in_transit",
-          "in transit": "in_transit",
-          "delayed": "delayed",
-          "unknown_status": "unknown_status",
-          "overdue": "overdue",
-          "pending_s": "pending"
+          "ok": "OK",
+          "review": "Review",
+          "damaged": "Damaged",
+          "delivered": "Delivered",
+          "entregado": "Delivered",
+          "in_transit": "In_Transit",
+          "in transit": "In_Transit",
+          "delayed": "Delayed",
+          "unknown": "Unknown",
+          "unknown_status": "Unknown",
+          "overdue": "Overdue",
+          "pending_s": "Pending"
         },
         "fallback": null
       },
@@ -75,13 +76,16 @@
       "channel": {
         "casefold": true,
         "aliases": {
-          "web": "web",
-          "app": "app",
-          "mobile_app": "mobile_app",
-          "marketplace": "marketplace",
+          "b2b": "B2B",
+          "retail": "Retail",
+          "web": "Web",
           "pos": "POS",
-          "tienda fisica": "store",
-          "tienda física": "store"
+          "website": "Web",
+          "app": "App",
+          "mobile_app": "Mobile_App",
+          "marketplace": "Marketplace",
+          "tienda fisica": "Store",
+          "tienda física": "Store"
         },
         "fallback": null
       },
@@ -125,9 +129,13 @@
       }
     },
     "formats": {
-      "email": {"type": "email"},
-      "customer_email": {"type": "email"},
-      "phone": {"type": "phone", "country_column": "country"},
+      "email": {"type": "email", "flag_column": "email_is_valid"},
+      "customer_email": {"type": "email", "flag_column": "customer_email_is_valid"},
+      "phone": {
+        "type": "phone",
+        "country_column": "country",
+        "flag_column": "phone_is_valid"
+      },
       "ltv_usd": {"type": "numeric"},
       "gross_amount": {"type": "numeric"}
     },
@@ -145,12 +153,12 @@
     },
     "ranges": {
       "salary_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
-      "gross_amount": {"min": 0, "currency": "CLP", "on_error": "quarantine", "on_violation": "review"},
+      "gross_amount": {"min": 0, "currency": "CLP", "on_error": "quarantine", "on_violation": "review", "flag_column": "gross_amount_is_out_of_range"},
       "ltv_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
       "amount_usd": {"min": 0, "currency": "USD", "on_error": "quarantine"},
       "amount_clp": {"min": 0, "currency": "CLP", "on_error": "quarantine"},
       "weight_kg": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
-      "qty": {"min": 0, "currency": "NONE", "on_error": "quarantine", "on_violation": "review"},
+      "qty": {"min": 0, "currency": "NONE", "on_error": "quarantine", "on_violation": "review", "flag_column": "qty_is_out_of_range"},
       "packages": {"min": 0, "currency": "NONE", "on_error": "quarantine"},
       "discount_pct": {"min": 0, "max": 100, "currency": "NONE", "on_error": "quarantine"}
     },
@@ -158,7 +166,20 @@
       "gross_amount": {
         "currency_column": "currency",
         "minimum_group_size": 8,
-        "iqr_multiplier": 1.5
+        "iqr_multiplier": 1.5,
+        "flag_column": "gross_amount_is_currency_outlier"
+      }
+    },
+    "date_formats": {
+      "created_at": {"dayfirst": true},
+      "order_date": {"dayfirst": true}
+    },
+    "business_checks": {
+      "paid_zero_qty": {
+        "quantity_column": "qty",
+        "status_column": "status",
+        "paid_values": ["paid", "pago", "pagado"],
+        "flag_column": "paid_zero_qty_review"
       }
     },
     "homonymy": {
