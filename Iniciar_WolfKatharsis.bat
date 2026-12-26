@@ -25,13 +25,13 @@ if not exist "frontend\dist\index.html" (
     echo [WolfKatharsis] Preparando la interfaz web...
     where npm >nul 2>&1
     if errorlevel 1 goto npm_missing
-    npm --prefix frontend ci
+    call npm --prefix frontend ci
     if errorlevel 1 (
         echo [WolfKatharsis] npm ci fallo; intentando npm install...
-        npm --prefix frontend install
+        call npm --prefix frontend install
         if errorlevel 1 goto setup_failed
     )
-    npm --prefix frontend run build
+    call npm --prefix frontend run build
     if errorlevel 1 goto setup_failed
 )
 
