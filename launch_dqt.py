@@ -5,13 +5,17 @@ Starts uvicorn and opens the default browser only after /api/health responds OK.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+FRONTEND_ENTRY = PROJECT_ROOT / "frontend" / "dist" / "index.html"
 HOST = "127.0.0.1"
 PORT = 8000
 URL = f"http://{HOST}:{PORT}"
@@ -41,6 +45,12 @@ def _is_already_running() -> bool:
 
 
 def main() -> None:
+    os.chdir(PROJECT_ROOT)
+    if not FRONTEND_ENTRY.is_file():
+        raise SystemExit(
+            "[WolfKatharsis] No se encontro frontend\\dist\\index.html. "
+            "Ejecuta Iniciar_WolfKatharsis.bat para preparar la aplicacion."
+        )
     if _is_already_running():
         print(f"WolfKatharsis ya está en ejecución en {URL}.")
         print("Cierra la otra ventana de consola si deseas iniciarlo de nuevo.")
