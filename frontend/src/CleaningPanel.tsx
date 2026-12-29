@@ -110,6 +110,45 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
     }[]
   >([])
   const [dateChoices, setDateChoices] = useState<Record<string, 'dayfirst' | 'monthfirst'>>({})
+  const [schemaOverrides, setSchemaOverrides] = useState<
+    { column_index: number; source: string; decision: string; candidates: string[]; reason: string }[]
+  >(result?.schema_overrides ?? [])
+
+  const resolveAmbiguousColumn = async (
+    col: { column_index: number; source: string; reason: string; candidates: ({ field: string; score: number } | string)[] },
+    decision: string,
+  ) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const candidateNames = col.candidates.map((c) => (typeof c === 'string' ? c : c.field))
+      const r = await fetch('/api/analyze/resolve-schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          column_index: col.column_index,
+          source: col.source,
+          decision,
+          candidates: candidateNames,
+          reason: col.reason,
+        }),
+      })
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}))
+        throw new Error(err.detail || 'No se pudo guardar la decisión sobre la columna.')
+      }
+      const updated: QualityResult = await r.json()
+      setSchemaOverrides(updated.schema_overrides ?? [])
+      setPreview(null)
+      setDateChoices({})
+      onApplied(updated)
+      await fetchSuggest()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error resolviendo columna.')
+    } finally {
+      setLoading(false)
+    }
+  }
   const [skippedRules, setSkippedRules] = useState<{ rule_id: string; reason: string }[]>([])
   const [declarative, setDeclarative] = useState<Record<string, unknown> | null>(null)
 
@@ -367,6 +406,76 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           </button>
         </div>
       </div>
+
+      {/* Ambiguous columns 1-click resolution */}
+      {result.ambiguous_columns && result.ambiguous_columns.length > 0 && (
+        <div className="bg-surface border border-border rounded-xl p-5 flex flex-col gap-4 border-l-4 border-l-warning">
+          <div>
+            <h3 className="font-display font-semibold text-[17px] text-ink">
+              ¿Qué contiene esta columna?
+            </h3>
+            <p className="text-sm text-ink-muted">
+              Estas columnas admiten más de una interpretación. Las muestras solo se muestran aquí y nunca se incluyen en el script ni en los reportes.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3">
+            {result.ambiguous_columns.map((col) => {
+              const currentOverride = schemaOverrides.find((o) => o.column_index === col.column_index)
+              const topTwo = (col.candidates || []).slice(0, 2)
+              return (
+                <div key={`${col.column_index}-${col.source}`} className="rounded-xl border border-border bg-surface-low p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-base text-ink">{col.source}</span>
+                    {currentOverride && (
+                      <span className="px-2.5 py-0.5 rounded-full border border-success/30 bg-success/10 text-success text-[13px] font-semibold">
+                        Resuelto: {currentOverride.decision === 'keep_unmapped' ? 'Dejar como está' : currentOverride.decision}
+                      </span>
+                    )}
+                  </div>
+                  {col.samples && col.samples.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {col.samples.map((s, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded-md border border-border bg-surface font-mono text-[13px] text-ink">
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {topTwo.map((cand) => {
+                      const field = typeof cand === 'string' ? cand : cand.field
+                      const score = typeof cand === 'string' ? null : Math.round(cand.score * 100)
+                      const selected = currentOverride?.decision === field
+                      return (
+                        <button
+                          key={field}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => resolveAmbiguousColumn(col, field)}
+                          className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${selected ? 'bg-primary text-white border-primary' : 'bg-surface text-ink border-border'}`}
+                        >
+                          {field}{score !== null ? ` (${score}%)` : ''}
+                        </button>
+                      )
+                    })}
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => resolveAmbiguousColumn(col, 'keep_unmapped')}
+                      className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${currentOverride?.decision === 'keep_unmapped' ? 'bg-secondary text-white border-secondary' : 'bg-surface text-ink border-border'}`}
+                    >
+                      Dejar esta columna como está
+                    </button>
+                  </div>
+                  <p className="text-[13px] text-ink-muted">
+                    Si eliges «Dejar esta columna como está», no se le cambiará el nombre, pero sí se aplicará la limpieza general de texto.
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Personalized explanation panel */}
       {planSummary && (() => {

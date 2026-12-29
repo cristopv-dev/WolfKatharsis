@@ -59,6 +59,21 @@ export interface QualityResult {
     summary_rows_removed: number;
     offline: boolean;
   };
+  analysis_revision?: number;
+  ambiguous_columns?: {
+    column_index: number;
+    source: string;
+    reason: string;
+    candidates: { field: string; score: number }[] | string[];
+    samples: string[];
+  }[];
+  schema_overrides?: {
+    column_index: number;
+    source: string;
+    decision: string;
+    candidates: string[];
+    reason: string;
+  }[];
 }
 
 export interface OperationSpec {

@@ -148,3 +148,75 @@ def test_generate_python_script_audit_header_and_version_check() -> None:
     assert 'importlib.metadata' in script
     assert 'PackageNotFoundError' in script
     assert 'warnings.warn' in script
+
+
+def test_resolve_schema_validation_and_end_to_end_audit() -> None:
+    import pytest
+    from fastapi import HTTPException
+    import api_server
+    from dqt.application.analyze import analyze_dataset
+    from dqt.models import Dataset
+
+    raw = pd.DataFrame(
+        {
+            "order_id": ["ORD-1", "ORD-2"],
+            "dato_raro": ["SECRETO_UNICO_XYZ", "OTRO_SECRETO_99"],
+            "gross_amount": ["100", "200"],
+        }
+    )
+    ds = Dataset(frame=raw, file_name="sample.csv", source_type="csv", sheet=None)
+    result = analyze_dataset(ds)
+
+    api_server._STATE["raw_frame"] = raw.copy(deep=True)
+    api_server._STATE["frame"] = raw.copy(deep=True)
+    api_server._STATE["result"] = result
+    api_server._STATE["schema_mapping"] = {}
+    api_server._STATE["schema_overrides"] = []
+    api_server._STATE["analysis_revision"] = 1
+
+    # Mismatched source vs column_index -> HTTP 400
+    with pytest.raises(HTTPException) as exc_src:
+        api_server.resolve_schema(
+            {"column_index": 1, "source": "no_existe", "decision": "keep_unmapped"}
+        )
+    assert exc_src.value.status_code == 400
+
+    # Invalid decision -> HTTP 400
+    with pytest.raises(HTTPException) as exc_dec:
+        api_server.resolve_schema(
+            {"column_index": 1, "source": "dato_raro", "decision": "campo_inventado"}
+        )
+    assert exc_dec.value.status_code == 400
+
+    # Valid keep_unmapped -> increments revision and emits [SCHEMA AUDIT] in script
+    resolved = api_server.resolve_schema(
+        {
+            "column_index": 1,
+            "source": "dato_raro",
+            "decision": "keep_unmapped",
+            "candidates": ["city", "country"],
+            "reason": "low_margin",
+        }
+    )
+    assert resolved["analysis_revision"] == 2
+    assert any(o["decision"] == "keep_unmapped" for o in resolved["schema_overrides"])
+
+    script = api_server.export_clean_script({"operations": []})["script"]
+    assert "[SCHEMA AUDIT]" in script
+    assert "dato_raro" in script
+    assert "SECRETO_UNICO_XYZ" not in script
+    assert "OTRO_SECRETO_99" not in script
+
+    # Changing a previous decision is allowed
+    changed = api_server.resolve_schema(
+        {
+            "column_index": 1,
+            "source": "dato_raro",
+            "decision": "city",
+            "candidates": ["city", "country"],
+            "reason": "manual_override",
+        }
+    )
+    assert changed["analysis_revision"] == 3
+    assert len(changed["schema_overrides"]) == 1
+    assert changed["schema_overrides"][0]["decision"] == "city"
