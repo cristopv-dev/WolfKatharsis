@@ -1541,7 +1541,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
 _VALID_UNICODE_FORMS = frozenset({"NFKC", "NFC", "NFD"})
 _VALID_CASE_MODES = frozenset({"title", "lower", "upper"})
 _VALID_TARGET_TYPES = frozenset({"numeric", "datetime", "boolean", "text"})
-_VALID_ON_ERROR = frozenset({"coerce", "flag", "ignore"})
+_VALID_ON_ERROR = frozenset({"coerce", "flag", "ignore", "report"})
 
 
 def _validate_plan_params(plan: dict[str, Any]) -> tuple[str, str]:
@@ -1862,23 +1862,6 @@ def run_plan_on_copy(
         from .rules.declarative import apply_rules as _apply_decl
 
         pre_decl_index = after.index.tolist()
-        decl_removed_indices: list[int] = []
-        dedup_spec = (declarative.get("rules") or {}).get("dedup") or {}
-        if dedup_spec.get("enabled"):
-            key_cols = [
-                c for c in (dedup_spec.get("key_columns") or []) if c in after.columns
-            ]
-            if key_cols:
-                norm_mode = str(dedup_spec.get("normalize", "casefold")).lower()
-                keep = dedup_spec.get("keep", "first")
-                keys_df = after[key_cols].copy()
-                if norm_mode == "casefold":
-                    for c in key_cols:
-                        keys_df[c] = keys_df[c].map(
-                            lambda v: v.strip().casefold() if isinstance(v, str) else v
-                        )
-                dup_mask = keys_df.duplicated(keep=False if keep == "none" else keep)
-                decl_removed_indices = [int(i) for i in after.index[dup_mask]]
         rows_before_decl = len(after)
         after, quarantine = _apply_decl(after, declarative)
         rows_removed_declarative = rows_before_decl - len(after)
@@ -1886,6 +1869,11 @@ def run_plan_on_copy(
             stats.setdefault("quarantine", []).extend(quarantine)
         stats["declarative_applied"] = True
         if rows_removed_declarative > 0:
+            decl_removed_indices = [
+                int(q["row"])
+                for q in (quarantine or [])
+                if q.get("rule") == "dedup:key" and q.get("row") is not None
+            ]
             if not decl_removed_indices:
                 kept_set = set(after.index.tolist())
                 decl_removed_indices = [

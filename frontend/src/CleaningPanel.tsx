@@ -214,11 +214,23 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.script) setScript(d.script)
+        .then(async (r) => {
+          if (!r.ok) {
+            const err = await r.json().catch(() => ({}))
+            throw new Error(err.detail || `Error al generar script (${r.status})`)
+          }
+          return r.json()
         })
-        .catch(() => {})
+        .then((d) => {
+          if (d?.script) {
+            setScript(d.script)
+            setError(null)
+          }
+        })
+        .catch((e: Error) => {
+          setScript('')
+          setError(e.message || 'No se pudo generar el script de limpieza.')
+        })
     }, 150)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
