@@ -252,6 +252,8 @@ def suggest_clean() -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="No hay un dataset cargado.")
     plan = suggest_plan_from_result(result, frame)
     plan["schema_mapping"] = _STATE.get("schema_mapping", {})
+    if result.sheet:
+        plan["sheet_name"] = result.sheet
     return plan_with_schema(plan)
 
 
@@ -263,12 +265,17 @@ def export_clean_script(payload: dict[str, Any]) -> dict[str, str]:
     result = _STATE["result"]
     file_name = result.file_name if result is not None else "input.csv"
     payload.setdefault("schema_mapping", _STATE.get("schema_mapping", {}))
+    if result is not None and result.sheet:
+        payload.setdefault("sheet_name", result.sheet)
     # Defensive: ensure the declarative schema is always in the plan so the
     # generated script applies range/dedup/email rules even if the client
     # (e.g. the React frontend) dropped the `declarative` key.
     if "declarative" not in payload:
         payload = plan_with_schema(payload)
-    return {"script": generate_python_script(payload, input_file=file_name)}
+    try:
+        return {"script": generate_python_script(payload, input_file=file_name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/clean/preview")
@@ -294,7 +301,10 @@ def preview_clean(payload: dict[str, Any]) -> dict[str, Any]:
     if "declarative" not in payload:
         payload = plan_with_schema(payload)
 
-    after, stats = run_plan_on_copy(frame, payload)
+    try:
+        after, stats = run_plan_on_copy(frame, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     score_before = round(float(result.components.score), 2)
     dims_before = _dimensions(result)
     findings_before = len(result.findings)
@@ -341,7 +351,9 @@ def preview_clean(payload: dict[str, Any]) -> dict[str, Any]:
         "cells_changed": stats["cells_changed"],
         "rows_affected": stats["rows_affected"],
         "rows_removed": stats["rows_removed"],
+        "rows_after": stats.get("rows_after"),
         "removed_row_indices": stats.get("removed_row_indices", []),
+        "steps": stats.get("steps", []),
         "columns_added": stats["columns_added"],
         "columns_removed": stats["columns_removed"],
         "conversion_errors": stats["conversion_errors"][:50],
@@ -374,7 +386,10 @@ def apply_clean(payload: dict[str, Any]) -> dict[str, Any]:
     if "declarative" not in payload:
         payload = plan_with_schema(payload)
 
-    after, stats = run_plan_on_copy(frame, payload)
+    try:
+        after, stats = run_plan_on_copy(frame, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     audit_cols = set(stats["columns_added"])
     eval_frame = after.drop(columns=[c for c in after.columns if c in audit_cols])
     ds = Dataset(

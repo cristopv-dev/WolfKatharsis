@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APP_NAME = "WolfKatharsis"
-APP_VERSION = "1.0.0"
-ENGINE_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
+ENGINE_VERSION = "1.0.1"
 
 SUPPORTED_EXTENSIONS = frozenset({".csv", ".xlsx"})
 

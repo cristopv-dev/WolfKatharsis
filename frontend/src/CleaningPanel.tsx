@@ -28,7 +28,9 @@ interface PreviewResponse {
   cells_changed: number
   rows_affected: number
   rows_removed: number
+  rows_after?: number
   removed_row_indices?: number[]
+  steps?: { rule_id: string; rows_removed?: number }[]
   columns_added: string[]
   columns_removed: string[]
   conversion_errors: { row: number; column: string; value: string; target_type: string }[]
@@ -704,6 +706,11 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               {preview.removed_row_indices && preview.removed_row_indices.length > 0 && (
                 <span className="text-ink-muted ml-1">
                   (índices: {preview.removed_row_indices.join(', ')})
+                </span>
+              )}
+              {preview.steps && preview.steps.length > 0 && (
+                <span className="text-ink-muted ml-1">
+                  [{preview.steps.map(s => `${s.rule_id}: -${s.rows_removed ?? 0}`).join(', ')}]
                 </span>
               )}
             </span>
