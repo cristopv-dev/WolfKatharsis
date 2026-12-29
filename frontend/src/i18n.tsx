@@ -430,6 +430,10 @@ const FINDING_EXACT_EN: Record<string, string> = {
     'Standardize the format at the source and document the rule. Do not apply automatic transformations without validation.',
   'Estandarizar el formato en la fuente y documentar la regla. No aplicar transformaciones automáticas sin validación.':
     'Standardize the format at the source and document the rule. Do not apply automatic transformations without validation.',
+  'La mayoría de los valores se comportan como ese tipo, pero algunas entradas no son convertibles sin ambigüedad.':
+    'Most values match this type, but some entries cannot be converted without ambiguity.',
+  'Corregir o eliminar los valores inválidos en la fuente. No sobrescribir datos originales.':
+    'Fix or remove invalid values at the source. Do not overwrite the original data.',
 }
 
 const LanguageContext = createContext<LanguageContextValue | null>(null)
