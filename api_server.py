@@ -176,6 +176,31 @@ def health() -> dict[str, str]:
     return {"status": "ok", "app": APP_NAME, "version": APP_VERSION}
 
 
+@app.post("/api/shutdown")
+def shutdown(request: Request) -> dict[str, str]:
+    import os
+    import threading
+    from urllib.parse import urlparse
+
+    expected = os.environ.get("WOLFKATHARSIS_SHUTDOWN_TOKEN", "")
+    provided = request.headers.get("x-shutdown-token", "")
+    if not expected or provided != expected:
+        raise HTTPException(status_code=403, detail="Invalid or missing shutdown token.")
+
+    origin = request.headers.get("origin")
+    if origin:
+        parsed_origin = urlparse(origin)
+        if parsed_origin.hostname not in ("127.0.0.1", "localhost"):
+            raise HTTPException(status_code=403, detail="External origin rejected.")
+
+    host_header = request.headers.get("host", "").split(":")[0].lower()
+    if host_header and host_header not in ("127.0.0.1", "localhost", "testserver"):
+        raise HTTPException(status_code=403, detail="Non-local host rejected.")
+
+    threading.Timer(0.15, lambda: os._exit(0)).start()
+    return {"status": "shutting_down"}
+
+
 @app.get("/api/result")
 def get_result() -> dict[str, Any]:
     if _STATE["result"] is None:
