@@ -658,7 +658,14 @@ def get_history() -> list[dict[str, Any]]:
     ]
 
 
-# Serve built React frontend if available
-_DIST = Path(__file__).parent / "frontend" / "dist"
+# Serve built React frontend if available (supports PyInstaller frozen mode)
+import sys as _sys
+
+_BASE_DIR = (
+    Path(getattr(_sys, "_MEIPASS", Path(_sys.executable).resolve().parent))
+    if getattr(_sys, "frozen", False)
+    else Path(__file__).parent
+)
+_DIST = _BASE_DIR / "frontend" / "dist"
 if _DIST.exists():
     app.mount("/", StaticFiles(directory=str(_DIST), html=True), name="frontend")
