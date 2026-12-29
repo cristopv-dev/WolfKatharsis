@@ -68,9 +68,10 @@ jobs:
               } catch { Start-Sleep -Seconds 1 }
             }
             if (-not $ok) { throw "Smoke test failed: /api/health did not respond 200" }
-            Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/shutdown" -Headers @{ "X-Shutdown-Token" = "ci-smoke-token" } | Out-Null
+            $sd = Invoke-WebRequest -Method Post -UseBasicParsing -Uri "http://127.0.0.1:8000/api/shutdown" -Headers @{ "X-Shutdown-Token" = "ci-smoke-token" }
+            if ($sd.StatusCode -ne 200) { throw "Smoke test failed: /api/shutdown returned $($sd.StatusCode)" }
+            if (-not $p.WaitForExit(10000)) { throw "Smoke test failed: process did not exit after /api/shutdown" }
           } finally {
-            Start-Sleep -Seconds 1
             if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           }
 
@@ -90,9 +91,17 @@ jobs:
             fi
             sleep 1
           done
-          curl -sf -X POST -H "X-Shutdown-Token: ci-smoke-token" http://127.0.0.1:8000/api/shutdown > /dev/null || true
-          kill $PID 2>/dev/null || true
           test "$OK" -eq 1
+          curl -sf -X POST -H "X-Shutdown-Token: ci-smoke-token" http://127.0.0.1:8000/api/shutdown > /dev/null
+          for i in $(seq 1 10); do
+            if ! kill -0 $PID 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          kill $PID 2>/dev/null || true
+          echo "Smoke test failed: process did not exit after /api/shutdown"
+          exit 1
 
       - name: Build Windows Inno Setup installer
         if: runner.os == 'Windows'
