@@ -389,7 +389,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             {t('plan_title')}
           </h2>
           <p className="text-[13px] text-ink-muted mt-0.5">
-            Orden de ejecución: Texto → Tipos → Faltantes → Deduplicación → Columnas constantes.
+            {t('exec_order')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
