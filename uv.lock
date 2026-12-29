@@ -2119,6 +2119,7 @@ build = [
 ]
 dev = [
     { name = "pytest" },
+    { name = "setuptools" },
 ]
 semantic = [
     { name = "sentence-transformers" },
@@ -2142,6 +2143,7 @@ requires-dist = [
     { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.9,<1" },
     { name = "rapidfuzz", specifier = ">=3.9,<4" },
     { name = "sentence-transformers", marker = "extra == 'semantic'", specifier = ">=3.0,<6" },
+    { name = "setuptools", marker = "extra == 'dev'", specifier = ">=77" },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.30,<1" },
 ]
 provides-extras = ["dev", "build", "web", "semantic"]
