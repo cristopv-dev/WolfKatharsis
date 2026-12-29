@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import CleaningPanel from './CleaningPanel'
 import { LanguageSwitcher } from './components/LanguageSwitcher'
+import { useLanguage } from './i18n'
 import type {
   Finding,
   HistoryRecord,
@@ -220,12 +221,13 @@ export default function App() {
     }
   }
 
+  const { t } = useLanguage()
   const navItems: { id: Step; label: string; icon: React.ReactNode }[] = [
-    { id: 'cargar', label: '1. Cargar datos', icon: <CheckCircle2 size={17} /> },
-    { id: 'diagnostico', label: '2. Diagnóstico', icon: <Search size={17} /> },
-    { id: 'limpiar', label: '3. Limpiar', icon: <SlidersHorizontal size={17} /> },
-    { id: 'exportar', label: '4. Exportar', icon: <Share size={17} /> },
-    { id: 'ajustes', label: 'Ajustes', icon: <Info size={17} /> },
+    { id: 'cargar', label: t('nav_load'), icon: <CheckCircle2 size={17} /> },
+    { id: 'diagnostico', label: t('nav_diag'), icon: <Search size={17} /> },
+    { id: 'limpiar', label: t('nav_clean'), icon: <SlidersHorizontal size={17} /> },
+    { id: 'exportar', label: t('nav_export'), icon: <Share size={17} /> },
+    { id: 'ajustes', label: t('nav_settings'), icon: <Info size={17} /> },
   ]
 
   return (
@@ -236,9 +238,9 @@ export default function App() {
           {/* Brand */}
           <div className="flex items-start gap-3 pb-4 border-b border-border">
             <img
-              src="/wolfkatharsis-logo.png"
-              alt=""
-              className="w-10 h-10 object-contain shrink-0"
+              src="/favicon.png"
+              alt="WolfKatharsis"
+              className="w-9 h-9 rounded-full object-cover shrink-0 border border-border"
             />
             <div className="flex flex-col gap-1 min-w-0">
               <span className="font-display font-bold text-[15px] leading-tight text-ink">
@@ -257,7 +259,7 @@ export default function App() {
           {/* Steps */}
           <nav className="flex flex-col gap-1" aria-label="Flujo de análisis">
             <p className="text-[13px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
-              Flujo de análisis
+              {t('nav_flow_title')}
             </p>
             {navItems.map((item) => {
               const active = step === item.id
@@ -291,7 +293,7 @@ export default function App() {
             <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-[13px] font-semibold text-ink list-none">
               <span className="flex items-center gap-2">
                 <AlertTriangle size={14} className="text-ink-muted" />
-                Datos de prueba
+                {t('demo_data')}
               </span>
               <ChevronDown size={14} className="text-ink-muted" />
             </summary>
@@ -301,14 +303,14 @@ export default function App() {
                 onClick={() => loadDemo('dirty')}
                 className="w-full py-1.5 px-2.5 text-[13px] font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
               >
-                Cargar dataset sucio
+                {t('load_dirty')}
               </button>
               <button
                 type="button"
                 onClick={() => loadDemo('clean')}
                 className="w-full py-1.5 px-2.5 text-[13px] font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
               >
-                Cargar dataset limpio
+                {t('load_clean')}
               </button>
             </div>
           </details>
@@ -317,12 +319,12 @@ export default function App() {
             <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-[13px] font-semibold text-ink list-none">
               <span className="flex items-center gap-2">
                 <History size={14} className="text-ink-muted" />
-                Historial reciente
+                {t('recent_history')}
               </span>
               <ChevronDown size={14} className="text-ink-muted" />
             </summary>
             <div className="px-3 pb-3 pt-2 border-t border-border text-[13px] text-ink-muted font-mono tabular-nums">
-              {history.length} análisis guardados · SQLite
+              {history.length} {t('history_saved')}
             </div>
           </details>
         </div>
@@ -339,7 +341,7 @@ export default function App() {
                   {result.file_name}
                 </span>
                 <span className="text-[13px] text-ink-muted tabular-nums">
-                  {result.rows} filas × {result.columns} columnas · Sin telemetría
+                  {result.rows} {t('rows_label')} × {result.columns} {t('cols_label')} · {t('no_telemetry')}
                 </span>
                 {Object.keys(result.schema_mapping?.mapping ?? {}).length > 0 && (
                   <details className="basis-full text-[13px] text-ink-muted">
@@ -374,7 +376,7 @@ export default function App() {
               </div>
             ) : (
               <span className="font-mono text-[13px] text-ink-muted">
-                100% local · Sin telemetría · No destructivo
+                {t('header_local_badge')}
               </span>
             )}
             <h1 className="font-display font-bold text-2xl tracking-tight text-ink">
@@ -411,7 +413,7 @@ export default function App() {
                   title={cleanedApplied ? 'Continuar al reporte' : 'Aplica una limpieza en copia primero'}
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
-                  Ir a 4. Exportar →
+                  {t('btn_go_export')}
                 </button>
               ) : (
                 <button
@@ -419,7 +421,7 @@ export default function App() {
                   onClick={() => setStep('limpiar')}
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
                 >
-                  Configurar Limpieza →
+                  {t('btn_config_clean')}
                 </button>
               )}
             </div>
@@ -463,10 +465,10 @@ export default function App() {
                   </div>
                   <div>
                     <p className="font-display font-semibold text-base text-ink">
-                      Arrastra un archivo CSV o XLSX aquí
+                      {t('dropzone_title')}
                     </p>
                     <p className="text-sm text-ink-muted mt-1">
-                      o haz clic para seleccionar desde tu equipo (máx. 50 MB)
+                      {t('dropzone_sub')}
                     </p>
                   </div>
                   <input
@@ -484,10 +486,10 @@ export default function App() {
                 <div className="lg:col-span-4 bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
                   <div className="flex flex-col gap-2">
                     <h2 className="font-display font-semibold text-base text-ink">
-                      Preprocesamiento reproducible
+                      {t('repro_title')}
                     </h2>
                     <p className="text-sm text-ink-muted leading-relaxed">
-                      Audita, imputa y normaliza datasets localmente. Tu archivo nunca se modifica ni se envía a servidores externos.
+                      {t('repro_desc')}
                     </p>
                   </div>
                   <button
@@ -495,7 +497,7 @@ export default function App() {
                     onClick={() => fileInputRef.current?.click()}
                     className="w-full py-2.5 px-4 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
                   >
-                    Seleccionar archivo
+                    {t('btn_select_file')}
                   </button>
                 </div>
               </div>
@@ -517,16 +519,16 @@ export default function App() {
 
               <div>
                 <h2 className="font-display font-semibold text-lg text-ink mb-3">
-                  Probar sin subir archivo
+                  {t('try_no_file')}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
                     <div>
                       <h3 className="font-display font-semibold text-base text-ink">
-                        Dataset sucio (ejemplo)
+                        {t('dirty_card_title')}
                       </h3>
                       <p className="text-sm text-ink-muted mt-1">
-                        Incluye faltantes, duplicados, fechas ambiguas, espacios y tipos inválidos.
+                        {t('dirty_card_desc')}
                       </p>
                     </div>
                     <button
@@ -540,10 +542,10 @@ export default function App() {
                   <div className="bg-surface border border-border rounded-lg p-5 flex flex-col justify-between gap-4">
                     <div>
                       <h3 className="font-display font-semibold text-base text-ink">
-                        Dataset limpio (referencia)
+                        {t('clean_card_title')}
                       </h3>
                       <p className="text-sm text-ink-muted mt-1">
-                        Sin incidencias detectadas; sirve como referencia de 100/100.
+                        {t('clean_card_desc')}
                       </p>
                     </div>
                     <button
