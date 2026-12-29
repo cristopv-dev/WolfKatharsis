@@ -236,17 +236,20 @@ export default function App() {
       return ''
     }
   })
+  const [appClosed, setAppClosed] = useState(false)
   const quitApp = async () => {
     if (!shutdownToken) return
     try {
-      await fetch('/api/shutdown', {
+      const r = await fetch('/api/shutdown', {
         method: 'POST',
         headers: { 'X-Shutdown-Token': shutdownToken },
       })
+      if (r.ok) {
+        setAppClosed(true)
+      }
     } catch {
-      // server is closing
+      setError('No se pudo cerrar la aplicación.')
     }
-    window.close()
   }
   const clearSession = () => {
     setResult(null)
@@ -268,6 +271,17 @@ export default function App() {
     { id: 'exportar', label: t('nav_export'), icon: <Share size={17} /> },
     { id: 'ajustes', label: t('nav_settings'), icon: <Info size={17} /> },
   ]
+
+  if (appClosed) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-canvas text-ink p-6">
+        <div className="bg-surface border border-border rounded-xl p-8 max-w-md text-center flex flex-col gap-2">
+          <h1 className="font-display font-bold text-xl text-ink">{t('app_closed_title')}</h1>
+          <p className="text-sm text-ink-muted">{t('app_closed_desc')}</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-ink">

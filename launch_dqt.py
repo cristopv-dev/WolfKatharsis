@@ -169,7 +169,7 @@ def _start_splash(stop_event: threading.Event) -> None:
         pass
 
 
-def _wait_and_open_browser(url: str, splash_stop: threading.Event, timeout_s: float = 45.0) -> None:
+def _wait_and_open_browser(url: str, open_url: str, splash_stop: threading.Event, timeout_s: float = 45.0) -> None:
     health_url = f"{url}/api/health"
     no_browser = os.environ.get("WOLFKATHARSIS_NO_BROWSER") == "1"
     deadline = time.monotonic() + timeout_s
@@ -180,7 +180,7 @@ def _wait_and_open_browser(url: str, splash_stop: threading.Event, timeout_s: fl
                     logging.info("Server ready at %s", url)
                     splash_stop.set()
                     if not no_browser:
-                        webbrowser.open(url)
+                        webbrowser.open(open_url)
                     return
         except Exception:
             time.sleep(0.2)
@@ -219,7 +219,7 @@ def main() -> None:
 
         splash_stop = threading.Event()
         threading.Thread(target=_start_splash, args=(splash_stop,), daemon=True).start()
-        threading.Thread(target=_wait_and_open_browser, args=(open_url, splash_stop), daemon=True).start()
+        threading.Thread(target=_wait_and_open_browser, args=(url, open_url, splash_stop), daemon=True).start()
 
         uvicorn.run("api_server:app", host=HOST, port=port, log_config=None)
     except Exception:
