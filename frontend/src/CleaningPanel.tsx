@@ -345,7 +345,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
       <div className="bg-surface border border-border rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display font-semibold text-base text-ink">
-            1. Plan causal de limpieza (multi-columna)
+            1. Plan de limpieza
           </h2>
           <p className="text-[13px] text-ink-muted mt-0.5">
             Orden de ejecución: Texto → Tipos → Faltantes → Deduplicación → Columnas constantes.
@@ -369,140 +369,169 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
       </div>
 
       {/* Personalized explanation panel */}
-      {planSummary && (
-        <details open className="bg-surface border border-border rounded-lg overflow-hidden">
-          <summary className="px-5 py-3 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
-            <span>¿Por qué se recomienda este plan?</span>
-            <span className="font-mono text-[13px] font-normal text-ink-muted">
-              {recommendations.length} {recommendations.length === 1 ? 'paso' : 'pasos'} · {skippedRules.length} {skippedRules.length === 1 ? 'omitida' : 'omitidas'}
-            </span>
-          </summary>
-          <div className="px-5 pb-4 pt-2 border-t border-border flex flex-col gap-3 text-[13px]">
-            <p className="text-ink leading-relaxed">{planSummary}</p>
-            {recommendations.length > 0 && (() => {
-              const EFFECT_META: Record<string, { label: string; border: string; badge: string }> = {
-                decision: { label: 'Necesita tu decisión', border: 'border-l-4 border-l-warning', badge: 'bg-warning/10 text-warning border-warning/30' },
-                modify: { label: 'Modifica datos', border: 'border-l-4 border-l-primary', badge: 'bg-primary/10 text-primary border-primary/30' },
-                remove_rows: { label: 'Elimina filas', border: 'border-l-4 border-l-error', badge: 'bg-error/10 text-error border-error/30' },
-                flag: { label: 'Agrega una marca', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
-                review_only: { label: 'Solo se marcará', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
+      {planSummary && (() => {
+        const groupOf = (rec: (typeof recommendations)[number]) => {
+          if (rec.effect === 'decision' || rec.rule_id.startsWith('date_preference')) return 'decision'
+          if (rec.effect === 'remove_rows' || rec.effect === 'modify') return 'modify'
+          return 'flag'
+        }
+        const nDecision = recommendations.filter((r) => groupOf(r) === 'decision').length
+        const nModify = recommendations.filter((r) => groupOf(r) === 'modify').length
+        const nFlag = recommendations.filter((r) => groupOf(r) === 'flag').length
+        const MONTHS_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+        const formatAmbiguousButtons = (samples: string[]): { dayLabel: string; monthLabel: string } => {
+          const hit = samples.find((s) => /\d{1,2}[/-]\d{1,2}/.test(s))
+          if (hit) {
+            const m = hit.match(/(\d{1,2})[/-](\d{1,2})/)
+            if (m) {
+              const a = Number(m[1])
+              const b = Number(m[2])
+              if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+                const pair = `${String(a).padStart(2, '0')}/${String(b).padStart(2, '0')}`
+                return {
+                  dayLabel: `${pair} = ${a} de ${MONTHS_ES[b - 1]} (día/mes)`,
+                  monthLabel: `${pair} = ${b} de ${MONTHS_ES[a - 1]} (mes/día)`,
+                }
               }
-              const groupOf = (rec: (typeof recommendations)[number]) => {
-                if (rec.effect === 'decision' || rec.rule_id.startsWith('date_preference')) return 'decision'
-                if (rec.effect === 'remove_rows' || rec.effect === 'modify') return 'modify'
-                return 'flag'
-              }
-              const sections = [
-                { key: 'decision', title: 'Necesitan tu decisión', items: recommendations.filter((r) => groupOf(r) === 'decision') },
-                { key: 'modify', title: 'Se corregirá o eliminará', items: recommendations.filter((r) => groupOf(r) === 'modify') },
-                { key: 'flag', title: 'Solo se marcará', items: recommendations.filter((r) => groupOf(r) === 'flag') },
-              ].filter((s) => s.items.length > 0)
+            }
+          }
+          return {
+            dayLabel: '01/02 = 1 de febrero (día/mes)',
+            monthLabel: '01/02 = 2 de enero (mes/día)',
+          }
+        }
+        const EFFECT_META: Record<string, { label: string; border: string; badge: string }> = {
+          decision: { label: 'Necesita tu decisión', border: 'border-l-4 border-l-warning', badge: 'bg-warning/10 text-warning border-warning/30' },
+          modify: { label: 'Modifica datos', border: 'border-l-4 border-l-primary', badge: 'bg-primary/10 text-primary border-primary/30' },
+          remove_rows: { label: 'Elimina filas', border: 'border-l-4 border-l-error', badge: 'bg-error/10 text-error border-error/30' },
+          flag: { label: 'Agrega una marca', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
+          review_only: { label: 'Solo se marcará', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
+        }
+        const sections = [
+          { key: 'decision', title: 'Necesitan tu decisión', items: recommendations.filter((r) => groupOf(r) === 'decision') },
+          { key: 'modify', title: 'Se corregirá o eliminará', items: recommendations.filter((r) => groupOf(r) === 'modify') },
+          { key: 'flag', title: 'Solo se marcará', items: recommendations.filter((r) => groupOf(r) === 'flag') },
+        ].filter((s) => s.items.length > 0)
 
-              return (
-                <div className="space-y-5">
-                  {sections.map((section) => (
-                    <div key={section.key} className="space-y-2.5">
-                      <h4 className="font-display font-semibold text-base text-ink flex items-center justify-between">
-                        <span>{section.title}</span>
-                        <span className="font-mono text-[13px] font-normal text-ink-muted">
-                          {section.items.length} {section.items.length === 1 ? 'paso' : 'pasos'}
-                        </span>
-                      </h4>
-                      <ul className="space-y-3 list-none p-0 m-0">
-                        {section.items.map((rec) => {
-                          const effKey = rec.rule_id.startsWith('date_preference') ? 'decision' : (rec.effect || 'modify')
-                          const meta = EFFECT_META[effKey] || EFFECT_META.modify
-                          const isDateDecision = rec.rule_id.startsWith('date_preference')
-                          const dateCol = isDateDecision ? rec.rule_id.split(':')[1] || '' : ''
-                          const chosenDate = dateChoices[dateCol]
+        return (
+          <div className="bg-surface border border-border rounded-xl p-5 flex flex-col gap-5">
+            <div className="flex flex-col gap-1">
+              <h3 className="font-display font-semibold text-[20px] text-ink">
+                {recommendations.length > 0
+                  ? `Encontramos ${recommendations.length} ${recommendations.length === 1 ? 'cosa' : 'cosas'} en tu archivo`
+                  : planSummary}
+              </h3>
+              {recommendations.length > 0 && (
+                <p className="text-sm text-ink-muted">
+                  {nDecision} {nDecision === 1 ? 'necesita' : 'necesitan'} tu decisión · {nModify} se corregirán · {nFlag} solo se marcarán
+                </p>
+              )}
+              <p className="text-[13px] text-ink-muted">Tu archivo original no se modifica.</p>
+            </div>
 
-                          return (
-                            <li
-                              key={`${rec.order}-${rec.rule_id}`}
-                              className={`rounded-xl border border-border bg-surface p-5 ${meta.border}`}
+            {sections.map((section) => (
+              <div key={section.key} className="space-y-2.5">
+                <h4 className="font-display font-semibold text-base text-ink flex items-center justify-between">
+                  <span>{section.title}</span>
+                  <span className="font-mono text-[13px] font-normal text-ink-muted">
+                    {section.items.length} {section.items.length === 1 ? 'paso' : 'pasos'}
+                  </span>
+                </h4>
+                <ul className="space-y-3 list-none p-0 m-0">
+                  {section.items.map((rec) => {
+                    const effKey = rec.rule_id.startsWith('date_preference') ? 'decision' : (rec.effect || 'modify')
+                    const meta = EFFECT_META[effKey] || EFFECT_META.modify
+                    const isDateDecision = rec.rule_id.startsWith('date_preference')
+                    const dateCol = isDateDecision ? rec.rule_id.split(':')[1] || '' : ''
+                    const chosenDate = dateChoices[dateCol]
+                    const dateLabels = isDateDecision ? formatAmbiguousButtons(rec.samples || []) : null
+                    const visibleExamples = (rec.examples || []).filter((ex) => ex.before !== ex.after).slice(0, 3)
+
+                    return (
+                      <li
+                        key={`${rec.order}-${rec.rule_id}`}
+                        className={`rounded-xl border border-border bg-surface p-5 ${meta.border}`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+                          <span className="font-display font-semibold text-[17px] text-ink">
+                            {rec.friendly_title || rec.rule_id}
+                          </span>
+                          <span className={`px-2.5 py-0.5 rounded-full border text-[13px] font-semibold ${isDateDecision && chosenDate ? 'bg-success/10 text-success border-success/30' : meta.badge}`}>
+                            {isDateDecision && chosenDate ? 'Resuelto' : meta.label}
+                          </span>
+                        </div>
+                        <p className="text-sm text-ink leading-relaxed max-w-[75ch]">
+                          {rec.plain_explanation || rec.why}
+                        </p>
+                        {isDateDecision && dateLabels && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDateChoices((prev) => ({ ...prev, [dateCol]: 'dayfirst' }))
+                                setConvertRules((prev) => {
+                                  const exists = prev.some((r) => r.column === dateCol)
+                                  if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: true, on_error: 'flag' } : r))
+                                  return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: true, on_error: 'flag' }]
+                                })
+                              }}
+                              className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'dayfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
                             >
-                              <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
-                                <span className="font-display font-semibold text-base text-ink">
-                                  {rec.friendly_title || rec.rule_id}
-                                </span>
-                                <span className={`px-2.5 py-0.5 rounded-full border text-[13px] font-semibold ${meta.badge}`}>
-                                  {meta.label}
-                                </span>
-                              </div>
-                              <p className="text-sm text-ink leading-relaxed max-w-[75ch]">
-                                {rec.plain_explanation || rec.why}
-                              </p>
-                              {isDateDecision && (
-                                <div className="mt-3 flex flex-wrap gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDateChoices((prev) => ({ ...prev, [dateCol]: 'dayfirst' }))
-                                      setConvertRules((prev) => {
-                                        const exists = prev.some((r) => r.column === dateCol)
-                                        if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: true, on_error: 'flag' } : r))
-                                        return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: true, on_error: 'flag' }]
-                                      })
-                                    }}
-                                    className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'dayfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
-                                  >
-                                    Día/Mes/Año (DD/MM/AAAA)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDateChoices((prev) => ({ ...prev, [dateCol]: 'monthfirst' }))
-                                      setConvertRules((prev) => {
-                                        const exists = prev.some((r) => r.column === dateCol)
-                                        if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: false, on_error: 'flag' } : r))
-                                        return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: false, on_error: 'flag' }]
-                                      })
-                                    }}
-                                    className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'monthfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
-                                  >
-                                    Mes/Día/Año (MM/DD/AAAA)
-                                  </button>
-                                </div>
-                              )}
-                              {rec.examples && rec.examples.length > 0 && (
-                                <div className="mt-3 flex flex-wrap gap-2">
-                                  {rec.examples.slice(0, 3).map((ex, i) => (
-                                    <span
-                                      key={i}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-surface-low font-mono text-[13px] text-ink"
-                                    >
-                                      <span className="text-ink-muted whitespace-pre">{ex.before}</span>
-                                      <span className="text-primary font-semibold">→</span>
-                                      <span className="font-semibold whitespace-pre">{ex.after}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                              <details className="mt-3 text-[13px] text-ink-muted">
-                                <summary className="cursor-pointer font-semibold text-ink">
-                                  Ver detalle técnico
-                                </summary>
-                                <div className="mt-1.5 space-y-1 pl-2 border-l border-border">
-                                  <div><code className="font-mono text-ink">{rec.order}. {rec.rule_id}</code></div>
-                                  <div>Evidencia: {rec.evidence}</div>
-                                  {rec.caution && (
-                                    <div className="text-warning font-medium">⚠ {rec.caution}</div>
-                                  )}
-                                </div>
-                              </details>
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              )
-            })()}
+                              {dateLabels.dayLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDateChoices((prev) => ({ ...prev, [dateCol]: 'monthfirst' }))
+                                setConvertRules((prev) => {
+                                  const exists = prev.some((r) => r.column === dateCol)
+                                  if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: false, on_error: 'flag' } : r))
+                                  return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: false, on_error: 'flag' }]
+                                })
+                              }}
+                              className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'monthfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
+                            >
+                              {dateLabels.monthLabel}
+                            </button>
+                          </div>
+                        )}
+                        {visibleExamples.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {visibleExamples.map((ex, i) => (
+                              <span
+                                key={i}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-surface-low font-mono text-[13px] text-ink"
+                              >
+                                <span className="text-ink-muted whitespace-pre">{ex.before}</span>
+                                <span className="text-primary font-semibold">→</span>
+                                <span className="font-semibold whitespace-pre">{ex.after}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <details className="mt-3 text-[13px] text-ink-muted">
+                          <summary className="cursor-pointer font-semibold text-ink">
+                            Ver detalle técnico
+                          </summary>
+                          <div className="mt-1.5 space-y-1 pl-2 border-l border-border">
+                            <div><code className="font-mono text-ink">{rec.rule_id}</code></div>
+                            <div>Evidencia: {rec.evidence}</div>
+                            {rec.caution && (
+                              <div className="text-warning font-medium">⚠ {rec.caution}</div>
+                            )}
+                          </div>
+                        </details>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+
             {skippedRules.length > 0 && (
-              <details className="text-[13px] text-ink-muted">
+              <details className="text-[13px] text-ink-muted border-t border-border pt-3">
                 <summary className="cursor-pointer font-semibold text-ink">
-                  Ver {skippedRules.length} {skippedRules.length === 1 ? 'regla omitida' : 'reglas omitidas'} y por qué
+                  Reglas que no hicieron falta ({skippedRules.length})
                 </summary>
                 <ul className="mt-1.5 space-y-1 list-disc pl-4">
                   {skippedRules.map((s) => (
@@ -514,8 +543,16 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               </details>
             )}
           </div>
-        </details>
-      )}
+        )
+      })()}
+
+      {/* Advanced settings (sections A-D, collapsed by default) */}
+      <details className="bg-surface border border-border rounded-xl overflow-hidden">
+        <summary className="px-5 py-3.5 cursor-pointer font-display font-semibold text-base text-ink flex items-center justify-between">
+          <span>Ajustes avanzados</span>
+          <span className="text-[13px] font-normal text-ink-muted">Opciones A–D</span>
+        </summary>
+        <div className="p-4 pt-2 border-t border-border flex flex-col gap-4">
 
       {/* Text normalization */}
       <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
@@ -774,16 +811,19 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         </div>
       </div>
 
-      {/* Preview action bar */}
-      <div className="flex items-center justify-end gap-3">
+        </div>
+      </details>
+
+      {/* Sticky preview action bar */}
+      <div className="sticky bottom-0 z-10 -mx-2 px-4 py-3 bg-canvas/95 backdrop-blur border-t border-border flex items-center justify-end gap-3">
         <button
           type="button"
           disabled={loading}
           onClick={runPreview}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-2 min-h-[40px] px-5 py-2.5 rounded-lg bg-primary text-white text-sm font-semibold hover:bg-primary-hover disabled:opacity-50 cursor-pointer"
         >
           {loading && <Loader2 size={15} className="animate-spin" />}
-          ▶ Probar limpieza (sin guardar)
+          Ver cómo quedará (no guarda nada)
         </button>
       </div>
 

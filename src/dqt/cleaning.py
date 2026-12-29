@@ -1520,43 +1520,143 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         meta = describe_rule_friendly(rid)
         rec.setdefault("friendly_title", meta["friendly_title"])
         rec.setdefault("effect", meta["effect"])
-        # Build dynamic plain-language explanation with real column names & evidence
+
         cols = [str(c) for c in (rec.get("columns") or []) if c and c != "(todas)"]
-        cols_txt = ", ".join(f"'{c}'" for c in cols[:3])
         ev = str(rec.get("evidence") or "").strip()
-        if ev and cols_txt:
-            rec["plain_explanation"] = f"{ev} (en {cols_txt}). {meta['plain_explanation']}"
-        elif ev:
-            rec["plain_explanation"] = f"{ev}. {meta['plain_explanation']}"
+        num_match = re.search(r"\d+", ev)
+        count_val = int(num_match.group(0)) if num_match else 0
+
+        if rid.startswith("date_preference"):
+            col_name = cols[0] if cols else "fechas"
+            if count_val > 0:
+                rec["plain_explanation"] = (
+                    f"{count_val} fechas en '{col_name}' pueden leerse de dos formas. Elige la correcta."
+                )
+            else:
+                rec["plain_explanation"] = (
+                    f"Algunas fechas en '{col_name}' pueden leerse de dos formas. Elige la correcta."
+                )
+        elif rid.startswith("trim_whitespace"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"{count_val} valores en '{col_name}' tienen espacios de más y se cuentan como distintos."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("normalize_whitespace"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"{count_val} valores en '{col_name}' tienen espacios repetidos dentro del texto."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("fix_encoding"):
+            col_name = cols[0] if cols else "el archivo"
+            rec["plain_explanation"] = (
+                f"{count_val} textos en '{col_name}' tienen letras o acentos dañados que se repararán."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("standardize_case"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Los textos de '{col_name}' se escribirán de una sola forma para que se cuenten juntos."
+            )
+        elif rid.startswith("normalize_columns"):
+            rec["plain_explanation"] = (
+                f"{count_val} nombres de columna tienen espacios o símbolos extra que se ordenarán."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("convert_types"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"'{col_name}' se reconocerá por su tipo real para poder operar; lo que no encaje se guarda aparte."
+            )
+        elif rid.startswith("missing"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Faltan {count_val} datos en '{col_name}'. No se inventan: se agrega una columna que los señala."
+                if count_val > 0
+                else f"No se inventan datos faltantes en '{col_name}': se agrega una columna que los señala."
+            )
+        elif rid.startswith("drop_duplicates"):
+            rec["plain_explanation"] = (
+                f"Hay {count_val} filas repetidas exactas que se quitarán para no contarlas dos veces."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("flag_duplicate_keys"):
+            if len(cols) >= 2:
+                cols_es = " y ".join(f"'{c}'" for c in cols[:2])
+                rec["plain_explanation"] = (
+                    f"{count_val} filas tienen el mismo valor en {cols_es}. No se borran; revísalas tú."
+                    if count_val > 0
+                    else f"Hay filas que comparten el mismo valor en {cols_es}. No se borran; revísalas tú."
+                )
+            elif len(cols) == 1:
+                rec["plain_explanation"] = (
+                    f"{count_val} filas tienen el mismo valor en '{cols[0]}'. No se borran; revísalas tú."
+                    if count_val > 0
+                    else meta["plain_explanation"]
+                )
+            else:
+                rec["plain_explanation"] = meta["plain_explanation"]
+        elif rid.startswith("possible_homonymy"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Hay nombres repetidos en '{col_name}'. Pueden ser personas distintas; no se elimina nada."
+            )
         else:
             rec.setdefault("plain_explanation", meta["plain_explanation"])
-        # Provide structured real before/after examples when available
+
+        # Provide structured real before/after examples where before != after
         examples: list[dict[str, str]] = []
         raw_samples = list(rec.get("samples") or [])[:3]
         for s in raw_samples:
             s_str = str(s)
+            before_val: str | None = None
+            after_val: str | None = None
             if " → " in s_str:
                 before_val, after_val = s_str.split(" → ", 1)
-                examples.append({"before": before_val, "after": after_val})
             elif rid.startswith("trim_whitespace"):
-                examples.append({"before": s_str, "after": s_str.strip("·")})
+                before_val, after_val = s_str, s_str.strip("·")
             elif rid.startswith("normalize_whitespace"):
-                examples.append({"before": s_str, "after": " ".join(s_str.replace("·", " ").replace("→", " ").replace("↵", " ").split())})
+                before_val = s_str
+                after_val = " ".join(s_str.replace("·", " ").replace("→", " ").replace("↵", " ").split())
             elif rid.startswith("standardize_case"):
-                examples.append({"before": s_str, "after": s_str.title()})
+                before_val, after_val = s_str, s_str.title()
+            elif rid.startswith("convert_types") and cols:
+                before_val = s_str
+                parsed = _parse_money_shared(s_str)
+                if parsed is not None:
+                    after_val = f"{parsed:g}"
+            if before_val is not None and after_val is not None and before_val != after_val:
+                examples.append({"before": before_val, "after": after_val})
+        if not examples and rid.startswith("convert_types") and cols and cols[0] in frame.columns:
+            for raw_val in frame[cols[0]].dropna():
+                if _is_missing_value(raw_val):
+                    continue
+                s_val = str(raw_val)
+                parsed = _parse_money_shared(s_val)
+                if parsed is not None:
+                    after_str = f"{parsed:g}"
+                    if s_val != after_str:
+                        examples.append({"before": s_val, "after": after_str})
+                if len(examples) >= 3:
+                    break
         if examples:
-            rec.setdefault("examples", examples)
+            rec["examples"] = examples
 
     if not recommendations:
         plan_summary = (
             f"El archivo «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) "
-            "no presenta anomalías que requieran limpieza automática. Todas las reglas evaluadas quedaron desactivadas."
+            "no presenta anomalías que requieran limpieza automática."
         )
     else:
         plan_summary = (
-            f"Para «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) se recomiendan "
-            f"{_pl(len(recommendations), 'paso', 'pasos')} en orden causal basados exclusivamente en la evidencia detectada. "
-            f"Se omitieron {_pl(len(skipped_rules), 'regla', 'reglas')} sin evidencia en este archivo."
+            f"Encontramos {_pl(len(recommendations), 'cosa', 'cosas')} en «{result.file_name}» "
+            f"({len(frame)} filas × {len(columns)} columnas)."
         )
 
     return {
