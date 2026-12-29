@@ -28,7 +28,9 @@ interface PreviewResponse {
   cells_changed: number
   rows_affected: number
   rows_removed: number
+  rows_after?: number
   removed_row_indices?: number[]
+  steps?: { rule_id: string; rows_removed?: number }[]
   columns_added: string[]
   columns_removed: string[]
   conversion_errors: { row: number; column: string; value: string; target_type: string }[]
@@ -212,11 +214,23 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.script) setScript(d.script)
+        .then(async (r) => {
+          if (!r.ok) {
+            const err = await r.json().catch(() => ({}))
+            throw new Error(err.detail || `Error al generar script (${r.status})`)
+          }
+          return r.json()
         })
-        .catch(() => {})
+        .then((d) => {
+          if (d?.script) {
+            setScript(d.script)
+            setError(null)
+          }
+        })
+        .catch((e: Error) => {
+          setScript('')
+          setError(e.message || 'No se pudo generar el script de limpieza.')
+        })
     }, 150)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -706,6 +720,11 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                   (índices: {preview.removed_row_indices.join(', ')})
                 </span>
               )}
+              {preview.steps && preview.steps.length > 0 && (
+                <span className="text-ink-muted ml-1">
+                  [{preview.steps.map(s => `${s.rule_id}: -${s.rows_removed ?? 0}`).join(', ')}]
+                </span>
+              )}
             </span>
             <span>Celdas modificadas: <strong>{preview.cells_changed}</strong></span>
             {preview.columns_added.length > 0 && (
@@ -783,7 +802,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                 Plan JSON
               </button>
             </div>
-            <button type="button" onClick={downloadScript} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer">
+            <button type="button" onClick={downloadScript} disabled={!script} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
               <Download size={13} /> Descargar .py
             </button>
           </div>

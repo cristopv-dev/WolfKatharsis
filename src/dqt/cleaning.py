@@ -1538,6 +1538,44 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
     }
 
 
+_VALID_UNICODE_FORMS = frozenset({"NFKC", "NFC", "NFD"})
+_VALID_CASE_MODES = frozenset({"title", "lower", "upper"})
+_VALID_TARGET_TYPES = frozenset({"numeric", "datetime", "boolean", "text"})
+_VALID_ON_ERROR = frozenset({"coerce", "flag", "ignore", "report"})
+
+
+def _validate_plan_params(plan: dict[str, Any]) -> tuple[str, str]:
+    """Validate plan enum parameters strictly; raise ValueError on invalid values."""
+    unicode_form = str(plan.get("unicode_form") or "NFKC")
+    if unicode_form not in _VALID_UNICODE_FORMS:
+        raise ValueError(
+            f"unicode_form inválido: {unicode_form!r}. "
+            f"Permitidos: {sorted(_VALID_UNICODE_FORMS)}"
+        )
+    case_mode = str(plan.get("case_mode") or "title")
+    if case_mode not in _VALID_CASE_MODES:
+        raise ValueError(
+            f"case_mode inválido: {case_mode!r}. "
+            f"Permitidos: {sorted(_VALID_CASE_MODES)}"
+        )
+    for rule in plan.get("convert_rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        target = str(rule.get("target_type") or "numeric")
+        if target not in _VALID_TARGET_TYPES:
+            raise ValueError(
+                f"target_type inválido: {target!r}. "
+                f"Permitidos: {sorted(_VALID_TARGET_TYPES)}"
+            )
+        on_error = str(rule.get("on_error") or "coerce")
+        if on_error not in _VALID_ON_ERROR:
+            raise ValueError(
+                f"on_error inválido: {on_error!r}. "
+                f"Permitidos: {sorted(_VALID_ON_ERROR)}"
+            )
+    return unicode_form, case_mode
+
+
 def run_plan_on_copy(
     frame: pd.DataFrame,
     plan: dict[str, Any],
@@ -1545,10 +1583,7 @@ def run_plan_on_copy(
     """Execute a causal cleaning plan on a deep copy and return (df, stats)."""
 
     ops: list[str] = list(plan.get("operations") or [])
-    unicode_form: str = str(plan.get("unicode_form") or "NFKC")
-    if unicode_form not in ("NFKC", "NFC", "NFD"):
-        unicode_form = "NFKC"
-    case_mode: str = str(plan.get("case_mode") or "title")
+    unicode_form, case_mode = _validate_plan_params(plan)
     case_columns: list[str] | None = plan.get("case_columns")
     strip_accents: bool = bool(plan.get("strip_accents", False))
     snake_case: bool = bool(plan.get("snake_case", True))
@@ -1805,6 +1840,7 @@ def run_plan_on_copy(
             after.columns = [str(c).strip() for c in after.columns]
             columns_added = [str(c).strip() for c in columns_added]
 
+    origin_index = [int(i) for i in after.index]
     after = after.reset_index(drop=True)
     total_rows_removed = len(before) - len(after)
 
@@ -1822,13 +1858,43 @@ def run_plan_on_copy(
 
     # Declarative schema rules (same contract as the generated script)
     declarative = plan.get("declarative")
+    rows_removed_declarative = 0
     if declarative and isinstance(declarative, dict) and declarative.get("rules"):
         from .rules.declarative import apply_rules as _apply_decl
 
+        pre_decl_index = after.index.tolist()
+        rows_before_decl = len(after)
         after, quarantine = _apply_decl(after, declarative)
+        rows_removed_declarative = rows_before_decl - len(after)
         if quarantine:
             stats.setdefault("quarantine", []).extend(quarantine)
-        stats.setdefault("declarative_applied", True)
+        stats["declarative_applied"] = True
+        if rows_removed_declarative > 0:
+            decl_removed_indices = [
+                origin_index[int(q["row"])]
+                if 0 <= int(q["row"]) < len(origin_index)
+                else int(q["row"])
+                for q in (quarantine or [])
+                if q.get("rule") == "dedup:key" and q.get("row") is not None
+            ]
+            if not decl_removed_indices:
+                kept_set = set(after.index.tolist())
+                decl_removed_indices = [
+                    int(i) for i in pre_decl_index if i not in kept_set
+                ]
+            if decl_removed_indices:
+                existing = stats.setdefault("removed_row_indices", [])
+                for idx in decl_removed_indices:
+                    if idx not in existing:
+                        existing.append(idx)
+            stats.setdefault("steps", []).append({
+                "rule_id": "declarative_dedup",
+                "rows_removed": int(rows_removed_declarative),
+            })
+
+    stats["rows_after"] = int(len(after))
+    stats["rows_removed"] = int(len(before) - len(after))
+    stats["rows_removed_declarative"] = int(rows_removed_declarative)
 
     audit_columns = (
         "date_chronology_invalid",
@@ -1853,8 +1919,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
     """Generate a 100% executable, zero-hardcoding Python script for a plan."""
 
     ops: list[str] = list(plan.get("operations") or [])
-    unicode_form = str(plan.get("unicode_form") or "NFKC")
-    case_mode = str(plan.get("case_mode") or "title")
+    unicode_form, case_mode = _validate_plan_params(plan)
     strip_accents = bool(plan.get("strip_accents", False))
     snake_case = bool(plan.get("snake_case", True))
     convert_rules = list(plan.get("convert_rules") or [])
@@ -2014,9 +2079,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         ]
     if "normalize_unicode" in ops:
         lines += [
-            f"# 1c. Unicode normalization ({unicode_form}) — Ref: Unicode Standard Annex #15",
+            f"# 1c. Unicode normalization ({unicode_form!r}) — Ref: Unicode Standard Annex #15",
             "for col in text_cols:",
-            f'    df_clean[col] = df_clean[col].map(lambda v: unicodedata.normalize("{unicode_form}", v) if isinstance(v, str) else v)',
+            f"    df_clean[col] = df_clean[col].map(lambda v: unicodedata.normalize({unicode_form!r}, v) if isinstance(v, str) else v)",
             "",
         ]
     if "standardize_case" in ops:
@@ -2025,14 +2090,14 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         case_cols_py = plan.get("case_columns")
         if case_cols_py is not None:
             lines += [
-                f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
+                f"# 1d. Standardize text case ({case_mode!r}, strip_accents={strip_accents!r})",
                 f"for col in [c for c in {list(case_cols_py)!r} if c in df_clean.columns]:",
                 f"    df_clean[col] = df_clean[col].map(lambda v: (v.strip().upper() if col.casefold() == 'currency' else {accent_expr}{method}) if isinstance(v, str) else v)",
                 "",
             ]
         else:
             lines += [
-                f"# 1d. Standardize text case ({case_mode}, strip_accents={strip_accents})",
+                f"# 1d. Standardize text case ({case_mode!r}, strip_accents={strip_accents!r})",
                 "for col in text_cols:",
                 f"    df_clean[col] = df_clean[col].map(lambda v: (v.strip().upper() if col.casefold() == 'currency' else {accent_expr}{method}) if isinstance(v, str) else v)",
                 "",
@@ -2054,7 +2119,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         target = str(rule.get("target_type") or "numeric")
         dayfirst = bool(rule.get("dayfirst", False))
         on_error = str(rule.get("on_error") or "coerce")
-        lines.append(f"# 2. Type conversion: {col} -> {target} (on_error={on_error})")
+        lines.append(f"# 2. Type conversion: {col!r} -> {target!r} (on_error={on_error!r})")
         if target == "numeric":
             lines.append("def _safe_num(v):")
             lines.append("    try:")
@@ -2112,7 +2177,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
             continue
         strategy = str(rule.get("strategy") or "indicator")
         const_val = rule.get("constant_value", "")
-        lines.append(f"# 3. Missing values: {col} (strategy={strategy})")
+        lines.append(f"# 3. Missing values: {col!r} (strategy={strategy!r})")
         lines.append(f"miss = df_clean[{col!r}].map(_is_missing)")
         if strategy == "indicator":
             lines.append(f'df_clean[{col + "_is_missing"!r}] = miss.astype(bool)')
@@ -2144,7 +2209,7 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         if subset:
             flag_name = f"flag_dup_{'_'.join(subset)}"
             lines += [
-                f"# 4b. Flag possible duplicate keys on {subset} (excluding nulls)",
+                f"# 4b. Flag possible duplicate keys on {subset!r} (excluding nulls)",
                 f"_valid_sub = [c for c in {subset!r} if c in df_clean.columns]",
                 "if _valid_sub:",
                 "    _nn = ~df_clean[_valid_sub].apply(lambda col: col.map(_is_missing)).any(axis=1)",
