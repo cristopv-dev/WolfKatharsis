@@ -102,21 +102,22 @@ def _state_file() -> Path:
     return _log_dir().parent / "active_instance.json"
 
 
-def _read_active_instance() -> int | None:
+def _read_active_instance() -> tuple[int, str] | None:
     try:
         data = json.loads(_state_file().read_text(encoding="utf-8"))
         port = int(data["port"])
+        token = str(data.get("token") or "")
         if _is_wolfkatharsis_running(port):
-            return port
+            return port, token
     except Exception:
         pass
     return None
 
 
-def _write_active_instance(port: int) -> None:
+def _write_active_instance(port: int, token: str) -> None:
     try:
         _state_file().write_text(
-            json.dumps({"port": port, "pid": os.getpid()}),
+            json.dumps({"port": port, "pid": os.getpid(), "token": token}),
             encoding="utf-8",
         )
     except Exception:
@@ -197,25 +198,28 @@ def main() -> None:
                 f"No se encontró frontend\\dist\\index.html en {FRONTEND_ENTRY}."
             )
 
-        existing_port = _read_active_instance()
-        if existing_port is None and _is_wolfkatharsis_running(DEFAULT_PORT):
-            existing_port = DEFAULT_PORT
-        if existing_port is not None:
+        existing = _read_active_instance()
+        if existing is None and _is_wolfkatharsis_running(DEFAULT_PORT):
+            existing = (DEFAULT_PORT, "")
+        if existing is not None:
+            existing_port, existing_token = existing
             existing_url = f"http://{HOST}:{existing_port}"
+            open_url = f"{existing_url}/#token={existing_token}" if existing_token else existing_url
             logging.info("Existing WolfKatharsis instance detected at %s", existing_url)
             if os.environ.get("WOLFKATHARSIS_NO_BROWSER") != "1":
-                webbrowser.open(existing_url)
+                webbrowser.open(open_url)
             return
 
         port = _find_free_port(DEFAULT_PORT)
         url = f"http://{HOST}:{port}"
-        os.environ.setdefault("WOLFKATHARSIS_SHUTDOWN_TOKEN", secrets.token_urlsafe(32))
-        _write_active_instance(port)
+        token = os.environ.setdefault("WOLFKATHARSIS_SHUTDOWN_TOKEN", secrets.token_urlsafe(32))
+        open_url = f"{url}/#token={token}"
+        _write_active_instance(port, token)
         logging.info("Binding WolfKatharsis server to %s", url)
 
         splash_stop = threading.Event()
         threading.Thread(target=_start_splash, args=(splash_stop,), daemon=True).start()
-        threading.Thread(target=_wait_and_open_browser, args=(url, splash_stop), daemon=True).start()
+        threading.Thread(target=_wait_and_open_browser, args=(open_url, splash_stop), daemon=True).start()
 
         uvicorn.run("api_server:app", host=HOST, port=port, log_config=None)
     except Exception:

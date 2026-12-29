@@ -222,6 +222,32 @@ export default function App() {
   }
 
   const { t } = useLanguage()
+  const [shutdownToken] = useState<string>(() => {
+    try {
+      const m = window.location.hash.match(/token=([^&]+)/)
+      if (m) {
+        const tok = decodeURIComponent(m[1])
+        sessionStorage.setItem('wk_shutdown_token', tok)
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        return tok
+      }
+      return sessionStorage.getItem('wk_shutdown_token') || ''
+    } catch {
+      return ''
+    }
+  })
+  const quitApp = async () => {
+    if (!shutdownToken) return
+    try {
+      await fetch('/api/shutdown', {
+        method: 'POST',
+        headers: { 'X-Shutdown-Token': shutdownToken },
+      })
+    } catch {
+      // server is closing
+    }
+    window.close()
+  }
   const clearSession = () => {
     setResult(null)
     setCleanedApplied(false)
@@ -450,6 +476,15 @@ export default function App() {
               </button>
             )}
             <LanguageSwitcher />
+            {shutdownToken && (
+              <button
+                type="button"
+                onClick={quitApp}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-ink-muted hover:text-error hover:border-error/40 transition-colors cursor-pointer"
+              >
+                {t('quit_app')}
+              </button>
+            )}
           </div>
         </header>
 
