@@ -4,6 +4,15 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/releases/latest"><img src="https://img.shields.io/github/v/release/cristopv-dev/WolfKatharsis?style=flat" alt="Version" /></a>
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/blob/main/LICENSE"><img src="https://img.shields.io/github/license/cristopv-dev/WolfKatharsis?style=flat" alt="License" /></a>
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/cristopv-dev/WolfKatharsis/ci.yml?branch=main&style=flat&label=CI" alt="CI" /></a>
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11--3.14-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.11-3.14" /></a>
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/releases"><img src="https://img.shields.io/github/downloads/cristopv-dev/WolfKatharsis/total?style=flat" alt="Downloads" /></a>
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/stargazers"><img src="https://img.shields.io/github/stars/cristopv-dev/WolfKatharsis?style=flat" alt="Stars" /></a>
+</p>
+
 ## Direct Download / Descarga Directa (v2.0.0)
 
 | Sistema / OS | Arquitectura / Arch | Descarga / Download |
