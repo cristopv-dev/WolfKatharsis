@@ -244,8 +244,8 @@ export default function App() {
                 WolfKatharsis
               </span>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-ink-muted">v1.0.1</span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[11px] font-semibold">
+                <span className="font-mono text-[13px] text-ink-muted">v2.0.0</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[13px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-success" />
                   Local-first
                 </span>
@@ -255,7 +255,7 @@ export default function App() {
 
           {/* Steps */}
           <nav className="flex flex-col gap-1" aria-label="Flujo de análisis">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
+            <p className="text-[13px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
               Flujo de análisis
             </p>
             {navItems.map((item) => {
@@ -287,7 +287,7 @@ export default function App() {
         {/* Bottom utilities */}
         <div className="flex flex-col gap-2 pt-4 border-t border-border">
           <details className="rounded-md border border-border bg-surface">
-            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-xs font-semibold text-ink list-none">
+            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-[13px] font-semibold text-ink list-none">
               <span className="flex items-center gap-2">
                 <AlertTriangle size={14} className="text-ink-muted" />
                 Datos de prueba
@@ -298,14 +298,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => loadDemo('dirty')}
-                className="w-full py-1.5 px-2.5 text-xs font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
+                className="w-full py-1.5 px-2.5 text-[13px] font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
               >
                 Cargar dataset sucio
               </button>
               <button
                 type="button"
                 onClick={() => loadDemo('clean')}
-                className="w-full py-1.5 px-2.5 text-xs font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
+                className="w-full py-1.5 px-2.5 text-[13px] font-semibold rounded border border-border bg-surface-low hover:bg-surface-mid cursor-pointer"
               >
                 Cargar dataset limpio
               </button>
@@ -313,14 +313,14 @@ export default function App() {
           </details>
 
           <details className="rounded-md border border-border bg-surface">
-            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-xs font-semibold text-ink list-none">
+            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer text-[13px] font-semibold text-ink list-none">
               <span className="flex items-center gap-2">
                 <History size={14} className="text-ink-muted" />
                 Historial reciente
               </span>
               <ChevronDown size={14} className="text-ink-muted" />
             </summary>
-            <div className="px-3 pb-3 pt-2 border-t border-border text-xs text-ink-muted font-mono tabular-nums">
+            <div className="px-3 pb-3 pt-2 border-t border-border text-[13px] text-ink-muted font-mono tabular-nums">
               {history.length} análisis guardados · SQLite
             </div>
           </details>
@@ -334,14 +334,14 @@ export default function App() {
           <div className="flex flex-col gap-1">
             {result ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-ink-muted bg-surface-low border border-border px-2 py-0.5 rounded">
+                <span className="font-mono text-[13px] text-ink-muted bg-surface-low border border-border px-2 py-0.5 rounded">
                   {result.file_name}
                 </span>
-                <span className="text-xs text-ink-muted tabular-nums">
+                <span className="text-[13px] text-ink-muted tabular-nums">
                   {result.rows} filas × {result.columns} columnas · Sin telemetría
                 </span>
                 {Object.keys(result.schema_mapping?.mapping ?? {}).length > 0 && (
-                  <details className="basis-full text-[11px] text-ink-muted">
+                  <details className="basis-full text-[13px] text-ink-muted">
                     <summary className="cursor-pointer">
                       Mapeo semántico local (
                       {Object.keys(result.schema_mapping?.mapping ?? {}).length} columnas)
@@ -372,7 +372,7 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <span className="font-mono text-xs text-ink-muted">
+              <span className="font-mono text-[13px] text-ink-muted">
                 100% local · Sin telemetría · No destructivo
               </span>
             )}
@@ -389,7 +389,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-secondary-container border border-border text-on-secondary-container">
                 <Verified size={16} />
-                <span className="text-xs font-semibold">Quality Score</span>
+                <span className="text-[13px] font-semibold">Quality Score</span>
                 <span className="font-display font-bold text-sm tabular-nums">
                   {result.components.score.toFixed(1)}/100
                 </span>
@@ -590,7 +590,7 @@ export default function App() {
                     className="bg-surface border border-border rounded-lg p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                      <span className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted">
                         {k.label}
                       </span>
                       <span className={`w-2.5 h-2.5 rounded-full ${k.dot}`} />
@@ -599,7 +599,7 @@ export default function App() {
                       <p className={`font-display font-bold text-3xl tabular-nums ${k.color}`}>
                         {k.value}
                       </p>
-                      <p className="text-xs text-ink-muted mt-0.5">{k.note}</p>
+                      <p className="text-[13px] text-ink-muted mt-0.5">{k.note}</p>
                     </div>
                   </article>
                 ))}
@@ -612,11 +612,11 @@ export default function App() {
                     <h2 className="font-display font-semibold text-base text-ink">
                       Distribución por severidad
                     </h2>
-                    <p className="text-xs text-ink-muted">
+                    <p className="text-[13px] text-ink-muted">
                       Proporción de los {counts.total} hallazgos detectados en el conjunto activo.
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-4 text-xs font-semibold tabular-nums">
+                  <div className="flex flex-wrap items-center gap-4 text-[13px] font-semibold tabular-nums">
                     <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-error" />Alta ({counts.high})</span>
                     <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-warning" />Media ({counts.medium})</span>
                     <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-tertiary" />Baja ({counts.low})</span>
@@ -643,9 +643,9 @@ export default function App() {
                       <h2 className="font-display font-semibold text-base text-ink">
                         Incidencias por categoría
                       </h2>
-                      <p className="text-xs text-ink-muted">Agrupación de reglas disparadas</p>
+                      <p className="text-[13px] text-ink-muted">Agrupación de reglas disparadas</p>
                     </div>
-                    <span className="font-mono text-xs text-ink-muted">n = {counts.total}</span>
+                    <span className="font-mono text-[13px] text-ink-muted">n = {counts.total}</span>
                   </div>
                   <div className="flex flex-col gap-3">
                     {categoryBars.length === 0 ? (
@@ -655,11 +655,11 @@ export default function App() {
                         const max = categoryBars[0][1] || 1
                         return (
                           <div key={label} className="grid grid-cols-12 items-center gap-3">
-                            <span className="col-span-4 text-xs text-ink truncate">{label}</span>
+                            <span className="col-span-4 text-[13px] text-ink truncate">{label}</span>
                             <div className="col-span-7 h-2.5 rounded-full bg-surface-low overflow-hidden">
                               <div className="h-full rounded-full bg-primary" style={{ width: `${(val / max) * 100}%` }} />
                             </div>
-                            <span className="col-span-1 font-mono text-xs text-right tabular-nums">{val}</span>
+                            <span className="col-span-1 font-mono text-[13px] text-right tabular-nums">{val}</span>
                           </div>
                         )
                       })
@@ -673,9 +673,9 @@ export default function App() {
                       <h2 className="font-display font-semibold text-base text-ink">
                         Valores faltantes por columna
                       </h2>
-                      <p className="text-xs text-ink-muted">Porcentaje de celdas nulas sobre {result.rows} registros</p>
+                      <p className="text-[13px] text-ink-muted">Porcentaje de celdas nulas sobre {result.rows} registros</p>
                     </div>
-                    <span className="font-mono text-xs text-ink-muted">
+                    <span className="font-mono text-[13px] text-ink-muted">
                       {missingCols.length} / {result.columns} cols
                     </span>
                   </div>
@@ -685,7 +685,7 @@ export default function App() {
                     ) : (
                       missingCols.slice(0, 6).map((c) => (
                         <div key={c.name} className="flex flex-col gap-1">
-                          <div className="flex justify-between text-xs">
+                          <div className="flex justify-between text-[13px]">
                             <span className="font-mono text-ink">{c.name}</span>
                             <span className="font-mono text-ink-muted tabular-nums">
                               {c.missing_count} celdas · {c.missing_percent.toFixed(2)}%
@@ -743,7 +743,7 @@ export default function App() {
                           key={val}
                           type="button"
                           onClick={() => setSevFilter(val)}
-                          className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`px-3 py-1 rounded-full text-[13px] font-semibold transition-colors cursor-pointer ${
                             sevFilter === val
                               ? 'bg-primary text-white'
                               : 'bg-surface border border-border text-ink-muted hover:bg-surface-low'
@@ -761,7 +761,7 @@ export default function App() {
                     {/* Table (7 cols) */}
                     <div className="xl:col-span-7 bg-surface border border-border rounded-lg overflow-hidden overflow-x-auto">
                       <table className="w-full text-left border-collapse">
-                        <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                        <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                           <tr>
                             <th className="px-4 py-3">Código</th>
                             <th className="px-4 py-3">Severidad</th>
@@ -782,18 +782,18 @@ export default function App() {
                                   selected ? 'bg-surface-mid' : 'hover:bg-surface-low'
                                 }`}
                               >
-                                <td className="px-4 py-3 font-mono text-xs text-primary">
+                                <td className="px-4 py-3 font-mono text-[13px] text-primary">
                                   {f.id.slice(0, 12)}
                                 </td>
                                 <td className="px-4 py-3">
-                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.pill}`}>
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ${meta.pill}`}>
                                     <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
                                     {meta.label}
                                   </span>
                                 </td>
                                 <td className="px-4 py-3 text-ink">{f.rule}</td>
-                                <td className="px-4 py-3 font-mono text-xs text-ink">{f.column}</td>
-                                <td className="px-4 py-3 font-mono text-xs text-right tabular-nums">
+                                <td className="px-4 py-3 font-mono text-[13px] text-ink">{f.column}</td>
+                                <td className="px-4 py-3 font-mono text-[13px] text-right tabular-nums">
                                   {f.affected_count}
                                 </td>
                               </tr>
@@ -808,8 +808,8 @@ export default function App() {
                       <aside className="xl:col-span-5 bg-surface border border-border rounded-lg p-5 flex flex-col gap-4">
                         <div className="flex flex-col gap-2 pb-3 border-b border-border">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-xs text-primary">{activeFinding.id}</span>
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${SEV_META[activeFinding.severity].pill}`}>
+                            <span className="font-mono text-[13px] text-primary">{activeFinding.id}</span>
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ${SEV_META[activeFinding.severity].pill}`}>
                               <span className={`w-1.5 h-1.5 rounded-full ${SEV_META[activeFinding.severity].dot}`} />
                               {SEV_META[activeFinding.severity].label}
                             </span>
@@ -820,7 +820,7 @@ export default function App() {
                         </div>
 
                         <div>
-                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
                             Por qué puede afectar la calidad
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
@@ -829,7 +829,7 @@ export default function App() {
                         </div>
 
                         <div>
-                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
                             Recomendación
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
@@ -838,10 +838,10 @@ export default function App() {
                         </div>
 
                         <details className="rounded-md border border-border bg-surface-low">
-                          <summary className="px-3 py-2 text-xs font-semibold text-ink cursor-pointer">
+                          <summary className="px-3 py-2 text-[13px] font-semibold text-ink cursor-pointer">
                             Información técnica y filas afectadas
                           </summary>
-                          <div className="px-3 pb-3 pt-2 border-t border-border font-mono text-xs text-ink-muted space-y-1">
+                          <div className="px-3 pb-3 pt-2 border-t border-border font-mono text-[13px] text-ink-muted space-y-1">
                             <div>code={activeFinding.code}</div>
                             <div>
                               filas={activeFinding.row_indices.length ? `[${activeFinding.row_indices.slice(0, 20).join(', ')}]` : 'N/A'}
@@ -849,7 +849,7 @@ export default function App() {
                           </div>
                         </details>
 
-                        <div className="rounded-md bg-warning-container text-on-warning-container p-3 flex items-start gap-2 text-xs">
+                        <div className="rounded-md bg-warning-container text-on-warning-container p-3 flex items-start gap-2 text-[13px]">
                           <Info size={15} className="shrink-0 mt-0.5" />
                           <span>
                             <strong>Revisada ≠ corregida.</strong> Marcar una incidencia registra validación analítica; no modifica el archivo original.
@@ -857,7 +857,7 @@ export default function App() {
                         </div>
 
                         <div className="flex items-center justify-between pt-3 border-t border-border">
-                          <span className="text-xs text-ink-muted">
+                          <span className="text-[13px] text-ink-muted">
                             Estado: {reviewedIds[activeFinding.id] ? 'Revisada' : 'Pendiente'}
                           </span>
                           <button
@@ -868,7 +868,7 @@ export default function App() {
                                 [activeFinding.id]: !prev[activeFinding.id],
                               }))
                             }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-low text-xs font-semibold text-ink cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-low text-[13px] font-semibold text-ink cursor-pointer"
                           >
                             <CheckCircle2 size={14} className="text-secondary" />
                             {reviewedIds[activeFinding.id] ? 'Quitar revisión' : 'Marcar como revisada'}
@@ -880,7 +880,7 @@ export default function App() {
                 ) : (
                   <div className="bg-surface border border-border rounded-lg overflow-hidden overflow-x-auto">
                     <table className="w-full text-left border-collapse">
-                      <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                      <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                         <tr>
                           <th className="px-4 py-3">Columna</th>
                           <th className="px-4 py-3">Estado</th>
@@ -898,27 +898,27 @@ export default function App() {
                           const hasNulls = c.missing_count > 0
                           return (
                             <tr key={c.name} className="hover:bg-surface-low">
-                              <td className="px-4 py-2.5 font-mono text-xs">{c.name}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px]">{c.name}</td>
                               <td className="px-4 py-2.5">
                                 {hasNulls ? (
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warning-container text-on-warning-container tabular-nums">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold bg-warning-container text-on-warning-container tabular-nums">
                                     <span className="w-1.5 h-1.5 rounded-full bg-warning" />
                                     Nulos ({c.missing_percent.toFixed(1)}%)
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-container text-on-success-container">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold bg-success-container text-on-success-container">
                                     <span className="w-1.5 h-1.5 rounded-full bg-success" />
                                     Válido
                                   </span>
                                 )}
                               </td>
-                              <td className="px-4 py-2.5 text-xs">{c.inferred_type}</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.row_count}</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.missing_count}</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.missing_percent.toFixed(2)}%</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">{c.unique_count}</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{c.min_value ?? '—'}</td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{c.max_value ?? '—'}</td>
+                              <td className="px-4 py-2.5 text-[13px]">{c.inferred_type}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">{c.row_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">{c.missing_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">{c.missing_percent.toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">{c.unique_count}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-ink-muted">{c.min_value ?? '—'}</td>
+                              <td className="px-4 py-2.5 font-mono text-[13px] text-ink-muted">{c.max_value ?? '—'}</td>
                             </tr>
                           )
                         })}
@@ -955,7 +955,7 @@ export default function App() {
                   Los reportes de metadatos (HTML/Excel) nunca incluyen valores de celdas originales; la descarga de CSV limpio sí exporta los registros transformados.
                 </p>
               </div>
-              <div className="rounded-md border border-border bg-surface-low p-4 text-xs text-ink-muted">
+              <div className="rounded-md border border-border bg-surface-low p-4 text-[13px] text-ink-muted">
                 <strong className="text-ink">Fórmula del Quality Score:</strong>{' '}
                 <code className="font-mono text-ink">Q = 100 × (1 − 0.25N − 0.30D − 0.35T − 0.10C)</code>
                 {' '}— donde <strong>N</strong> es proporción de celdas faltantes (25%), <strong>D</strong> filas duplicadas extra (30%), <strong>T</strong> tipos inválidos (35%) y <strong>C</strong> inconsistencias de formato (10%).
@@ -1031,7 +1031,7 @@ export default function App() {
                     Límites activos: 50 MB / 1M filas · Retención: 90 días · Sin telemetría.
                   </p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container text-[13px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-success" />
                   Local · SQLite
                 </span>
@@ -1047,7 +1047,7 @@ export default function App() {
                   <p className="p-5 text-sm text-ink-muted">Aún no hay análisis guardados.</p>
                 ) : (
                   <table className="w-full text-left border-collapse">
-                    <thead className="bg-surface-low border-b border-border text-xs font-semibold text-ink-muted">
+                    <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                       <tr>
                         <th className="px-4 py-3">Fecha</th>
                         <th className="px-4 py-3">Archivo</th>
@@ -1059,17 +1059,17 @@ export default function App() {
                     <tbody className="divide-y divide-border text-sm">
                       {history.map((h) => (
                         <tr key={h.id} className="hover:bg-surface-low">
-                          <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
+                          <td className="px-4 py-2.5 font-mono text-[13px] text-ink-muted">
                             {h.analyzed_at.replace('T', ' ').slice(0, 19)}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs">{h.file_name}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                          <td className="px-4 py-2.5 font-mono text-[13px]">{h.file_name}</td>
+                          <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">
                             {h.rows} × {h.columns}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                          <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">
                             {h.score.toFixed(1)}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-right tabular-nums">
+                          <td className="px-4 py-2.5 font-mono text-[13px] text-right tabular-nums">
                             {h.issues_count}
                           </td>
                         </tr>

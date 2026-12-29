@@ -123,7 +123,7 @@ def test_run_plan_on_copy_counts_rows_removed_after_declarative_dedup() -> None:
     assert stats["removed_row_indices"] == [1]
     assert stats["declarative_applied"] is True
     assert any(
-        step.get("rule_id") == "declarative_dedup" and step.get("rows_removed") == 1
+        step.get("step_id") == "rule:dedup" and step.get("rows_removed") == 1
         for step in stats.get("steps", [])
     )
 
@@ -175,7 +175,7 @@ def test_run_plan_on_copy_dedup_indices_from_quarantine_and_original_index() -> 
     assert stats["removed_row_indices"] == [1, 3]
     assert stats["declarative_applied"] is True
     assert any(
-        step.get("rule_id") == "declarative_dedup" and step.get("rows_removed") == 2
+        step.get("step_id") == "rule:dedup" and step.get("rows_removed") == 2
         for step in stats.get("steps", [])
     )
 

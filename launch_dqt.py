@@ -14,7 +14,16 @@ from pathlib import Path
 
 import uvicorn
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+import sys
+
+if getattr(sys, "frozen", False):
+    PROJECT_ROOT = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    DATA_HOME = Path.home() / ".wolfkatharsis"
+    DATA_HOME.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("DQT_DATA_DIR", str(DATA_HOME / "data"))
+    os.environ.setdefault("DQT_REPORTS_DIR", str(DATA_HOME / "reports"))
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parent
 FRONTEND_ENTRY = PROJECT_ROOT / "frontend" / "dist" / "index.html"
 HOST = "127.0.0.1"
 PORT = 8000

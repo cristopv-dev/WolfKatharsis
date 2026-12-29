@@ -22,6 +22,11 @@ from rapidfuzz.fuzz import token_sort_ratio
 
 from .models import QualityResult
 from .rules.duplicates import is_person_name_column
+from .step_registry import (
+    NON_UNIQUE_CATEGORY_COLUMNS,
+    StepExecutionSummary,
+    describe_rule_friendly,
+)
 
 
 def _strip_accents(value: str) -> str:
@@ -133,6 +138,16 @@ def _parse_money_shared(value) -> float | None:
     from .rules.declarative import parse_money as _decl_parse_money
 
     return _decl_parse_money(value)
+
+
+def _format_plain_number(value: float) -> str:
+    """Format a float without scientific notation and without losing decimals."""
+    from decimal import Decimal
+
+    text = format(Decimal(str(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def normalize_entity_name(value: Any) -> str:
@@ -711,7 +726,13 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
             subset = [k for k in finding.key_columns if k in columns]
             if (
                 subset
-                and not (len(subset) == 1 and is_person_name_column(subset[0]))
+                and not (
+                    len(subset) == 1
+                    and (
+                        is_person_name_column(subset[0])
+                        or subset[0].strip().casefold() in NON_UNIQUE_CATEGORY_COLUMNS
+                    )
+                )
                 and subset not in flag_key_subsets
             ):
                 flag_key_subsets.append(subset)
@@ -1504,16 +1525,148 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         # Schema loading failed — degrade gracefully, skip schema rules
         pass
 
+    for rec in recommendations:
+        rid = str(rec.get("rule_id") or "")
+        meta = describe_rule_friendly(rid)
+        rec.setdefault("friendly_title", meta["friendly_title"])
+        rec.setdefault("effect", meta["effect"])
+
+        cols = [str(c) for c in (rec.get("columns") or []) if c and c != "(todas)"]
+        ev = str(rec.get("evidence") or "").strip()
+        num_match = re.search(r"\d+", ev)
+        count_val = int(num_match.group(0)) if num_match else 0
+
+        if rid.startswith("date_preference"):
+            col_name = cols[0] if cols else "fechas"
+            if count_val > 0:
+                rec["plain_explanation"] = (
+                    f"{count_val} fechas en '{col_name}' pueden leerse de dos formas. Elige la correcta."
+                )
+            else:
+                rec["plain_explanation"] = (
+                    f"Algunas fechas en '{col_name}' pueden leerse de dos formas. Elige la correcta."
+                )
+        elif rid.startswith("trim_whitespace"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"{count_val} valores en '{col_name}' tienen espacios de más y se cuentan como distintos."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("normalize_whitespace"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"{count_val} valores en '{col_name}' tienen espacios repetidos dentro del texto."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("fix_encoding"):
+            col_name = cols[0] if cols else "el archivo"
+            rec["plain_explanation"] = (
+                f"{count_val} textos en '{col_name}' tienen letras o acentos dañados que se repararán."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("standardize_case"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Los textos de '{col_name}' se escribirán de una sola forma para que se cuenten juntos."
+            )
+        elif rid.startswith("normalize_columns"):
+            rec["plain_explanation"] = (
+                f"{count_val} nombres de columna tienen espacios o símbolos extra que se ordenarán."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("convert_types"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"'{col_name}' se reconocerá por su tipo real para poder operar; lo que no encaje se guarda aparte."
+            )
+        elif rid.startswith("missing"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Faltan {count_val} datos en '{col_name}'. No se inventan: se agrega una columna que los señala."
+                if count_val > 0
+                else f"No se inventan datos faltantes en '{col_name}': se agrega una columna que los señala."
+            )
+        elif rid.startswith("drop_duplicates"):
+            rec["plain_explanation"] = (
+                f"Hay {count_val} filas repetidas exactas que se quitarán para no contarlas dos veces."
+                if count_val > 0
+                else meta["plain_explanation"]
+            )
+        elif rid.startswith("flag_duplicate_keys"):
+            if len(cols) >= 2:
+                cols_es = " y ".join(f"'{c}'" for c in cols[:2])
+                rec["plain_explanation"] = (
+                    f"{count_val} filas tienen el mismo valor en {cols_es}. No se borran; revísalas tú."
+                    if count_val > 0
+                    else f"Hay filas que comparten el mismo valor en {cols_es}. No se borran; revísalas tú."
+                )
+            elif len(cols) == 1:
+                rec["plain_explanation"] = (
+                    f"{count_val} filas tienen el mismo valor en '{cols[0]}'. No se borran; revísalas tú."
+                    if count_val > 0
+                    else meta["plain_explanation"]
+                )
+            else:
+                rec["plain_explanation"] = meta["plain_explanation"]
+        elif rid.startswith("possible_homonymy"):
+            col_name = cols[0] if cols else "esta columna"
+            rec["plain_explanation"] = (
+                f"Hay nombres repetidos en '{col_name}'. Pueden ser personas distintas; no se elimina nada."
+            )
+        else:
+            rec.setdefault("plain_explanation", meta["plain_explanation"])
+
+        # Provide structured real before/after examples where before != after
+        examples: list[dict[str, str]] = []
+        raw_samples = list(rec.get("samples") or [])[:3]
+        for s in raw_samples:
+            s_str = str(s)
+            before_val: str | None = None
+            after_val: str | None = None
+            if " → " in s_str:
+                before_val, after_val = s_str.split(" → ", 1)
+            elif rid.startswith("trim_whitespace"):
+                before_val, after_val = s_str, s_str.strip("·")
+            elif rid.startswith("normalize_whitespace"):
+                before_val = s_str
+                after_val = " ".join(s_str.replace("·", " ").replace("→", " ").replace("↵", " ").split())
+            elif rid.startswith("standardize_case"):
+                before_val, after_val = s_str, s_str.title()
+            elif rid.startswith("convert_types") and cols:
+                before_val = s_str
+                parsed = _parse_money_shared(s_str)
+                if parsed is not None:
+                    after_val = _format_plain_number(parsed)
+            if before_val is not None and after_val is not None and before_val != after_val:
+                examples.append({"before": before_val, "after": after_val})
+        if not examples and rid.startswith("convert_types") and cols and cols[0] in frame.columns:
+            for raw_val in frame[cols[0]].dropna():
+                if _is_missing_value(raw_val):
+                    continue
+                s_val = str(raw_val)
+                parsed = _parse_money_shared(s_val)
+                if parsed is not None:
+                    after_str = _format_plain_number(parsed)
+                    if s_val != after_str:
+                        examples.append({"before": s_val, "after": after_str})
+                if len(examples) >= 3:
+                    break
+        if examples:
+            rec["examples"] = examples
+
     if not recommendations:
         plan_summary = (
             f"El archivo «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) "
-            "no presenta anomalías que requieran limpieza automática. Todas las reglas evaluadas quedaron desactivadas."
+            "no presenta anomalías que requieran limpieza automática."
         )
     else:
         plan_summary = (
-            f"Para «{result.file_name}» ({len(frame)} filas × {len(columns)} columnas) se recomiendan "
-            f"{_pl(len(recommendations), 'paso', 'pasos')} en orden causal basados exclusivamente en la evidencia detectada. "
-            f"Se omitieron {_pl(len(skipped_rules), 'regla', 'reglas')} sin evidencia en este archivo."
+            f"Encontramos {_pl(len(recommendations), 'cosa', 'cosas')} en «{result.file_name}» "
+            f"({len(frame)} filas × {len(columns)} columnas)."
         )
 
     return {
@@ -1601,6 +1754,8 @@ def run_plan_on_copy(
     columns_added: list[str] = []
     columns_removed: list[str] = []
     conversion_errors: list[dict[str, Any]] = []
+    removed_row_indices: list[int] = []
+    step_summary = StepExecutionSummary()
 
     has_cleaning_actions = bool(
         ops
@@ -1778,6 +1933,18 @@ def run_plan_on_copy(
         elif strategy == "constant":
             after[col] = after[col].where(~miss_mask, const_val)
         elif strategy == "drop_rows":
+            dropped_indices = [int(i) for i in after.index[miss_mask]]
+            if dropped_indices:
+                for idx in dropped_indices:
+                    if idx not in removed_row_indices:
+                        removed_row_indices.append(idx)
+                step_summary.record(
+                    step_id=f"missing:drop_rows:{col}",
+                    effect="remove_rows",
+                    affected_rows=len(dropped_indices),
+                    affected_columns=[str(col)],
+                    removed_row_indices=dropped_indices,
+                )
             after = after.loc[~miss_mask].copy()
         elif strategy == "drop_column":
             after = after.drop(columns=[col])
@@ -1785,10 +1952,20 @@ def run_plan_on_copy(
 
     # 4. Deduplication
     rows_before_dedup = len(after)
-    removed_row_indices: list[int] = []
     if drop_duplicates:
         dup_mask = after.duplicated(keep=dup_keep)
-        removed_row_indices = [int(i) for i in after.index[dup_mask]]
+        exact_removed = [int(i) for i in after.index[dup_mask]]
+        for idx in exact_removed:
+            if idx not in removed_row_indices:
+                removed_row_indices.append(idx)
+        if exact_removed:
+            step_summary.record(
+                step_id="dedup:exact",
+                effect="remove_rows",
+                affected_rows=len(exact_removed),
+                affected_columns=[str(c) for c in after.columns],
+                removed_row_indices=exact_removed,
+            )
         after = after.loc[~dup_mask].copy()
     rows_removed_dedup = rows_before_dedup - len(after)
 
@@ -1867,30 +2044,43 @@ def run_plan_on_copy(
         after, quarantine = _apply_decl(after, declarative)
         rows_removed_declarative = rows_before_decl - len(after)
         if quarantine:
+            for q in quarantine:
+                if q.get("row") is not None:
+                    q_pos = int(q["row"])
+                    if 0 <= q_pos < len(origin_index):
+                        q["row"] = origin_index[q_pos]
             stats.setdefault("quarantine", []).extend(quarantine)
         stats["declarative_applied"] = True
         if rows_removed_declarative > 0:
             decl_removed_indices = [
-                origin_index[int(q["row"])]
-                if 0 <= int(q["row"]) < len(origin_index)
-                else int(q["row"])
+                int(q["row"])
                 for q in (quarantine or [])
                 if q.get("rule") == "dedup:key" and q.get("row") is not None
             ]
             if not decl_removed_indices:
                 kept_set = set(after.index.tolist())
                 decl_removed_indices = [
-                    int(i) for i in pre_decl_index if i not in kept_set
+                    origin_index[i] if 0 <= i < len(origin_index) else int(i)
+                    for i in pre_decl_index
+                    if i not in kept_set
                 ]
             if decl_removed_indices:
                 existing = stats.setdefault("removed_row_indices", [])
                 for idx in decl_removed_indices:
                     if idx not in existing:
                         existing.append(idx)
-            stats.setdefault("steps", []).append({
-                "rule_id": "declarative_dedup",
-                "rows_removed": int(rows_removed_declarative),
-            })
+            step_summary.record(
+                step_id="rule:dedup",
+                effect="remove_rows",
+                affected_rows=int(rows_removed_declarative),
+                affected_columns=list(
+                    (declarative.get("rules", {}).get("dedup") or {}).get("key_columns") or []
+                ),
+                removed_row_indices=decl_removed_indices,
+                rows_removed=int(rows_removed_declarative),
+            )
+
+    stats["steps"] = step_summary.to_list()
 
     stats["rows_after"] = int(len(after))
     stats["rows_removed"] = int(len(before) - len(after))
@@ -1915,8 +2105,32 @@ def run_plan_on_copy(
     return after, stats
 
 
-def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") -> str:
+def generate_python_script(
+    plan: dict[str, Any],
+    input_file: str = "input.csv",
+    exported_at_utc: str | None = None,
+) -> str:
     """Generate a 100% executable, zero-hardcoding Python script for a plan."""
+    from datetime import timezone as _timezone
+    from .config import APP_VERSION as _APP_VERSION
+
+    _rules_version = str(
+        (plan.get("declarative") or {}).get("rules_version") or "1.6.0"
+    )
+    _exported_at = exported_at_utc or datetime.now(_timezone.utc).isoformat()
+    schema_overrides = list(plan.get("schema_overrides") or [])
+    audit_lines: list[str] = []
+    for ov in schema_overrides:
+        if isinstance(ov, dict) and ov.get("decision") == "keep_unmapped":
+            src = str(ov.get("source") or "").replace("\r", " ").replace("\n", " ")
+            cands = ", ".join(
+                str(c).replace("\r", " ").replace("\n", " ")
+                for c in (ov.get("candidates") or [])
+            )
+            audit_lines.append(
+                f"# [SCHEMA AUDIT] Column {src!r} deliberately kept unmapped during review "
+                f"(candidates: {cands}; note: general text/whitespace rules still apply)"
+            )
 
     ops: list[str] = list(plan.get("operations") or [])
     unicode_form, case_mode = _validate_plan_params(plan)
@@ -1957,6 +2171,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         )
 
     lines = [
+        f"# Generated by WolfKatharsis | app_version: {_APP_VERSION} | rules_version: {_rules_version} | exported_at_utc: {_exported_at}",
+        "# Note: exported_at_utc is the script export timestamp, not execution time.",
+        *audit_lines,
         '"""Reproducible WolfKatharsis data-cleaning pipeline.',
         "",
         "Quality Score formula:",
@@ -1972,8 +2189,23 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
         "import sys",
         "import unicodedata",
         "from datetime import date, datetime",
+        "import importlib.metadata as _metadata",
+        "import warnings as _warnings",
         "import pandas as pd",
         "from rapidfuzz.fuzz import token_sort_ratio",
+        "",
+        f"_EXPORTED_APP_VERSION = {_APP_VERSION!r}",
+        "try:",
+        '    _installed_ver = _metadata.version("wolfkatharsis")',
+        "    _parse_ver = lambda v: tuple(int(p) for p in re.findall(r'\\d+', v)[:3])",
+        "    if _parse_ver(_installed_ver) > _parse_ver(_EXPORTED_APP_VERSION):",
+        "        _warnings.warn(",
+        '            f"Installed wolfkatharsis ({_installed_ver}) is newer than exported script ({_EXPORTED_APP_VERSION}). Rules were kept unchanged.",',
+        "            RuntimeWarning,",
+        "            stacklevel=1,",
+        "        )",
+        "except _metadata.PackageNotFoundError:",
+        "    pass",
         "",
         f"INPUT_PATH = sys.argv[1] if len(sys.argv) > 1 else {input_file!r}",
         'OUTPUT_PATH = sys.argv[2] if len(sys.argv) > 2 else "cleaned_output.csv"',
@@ -2280,7 +2512,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
     ]
 
     lines += [
+        "import json as _metrics_json",
         "df_clean.to_csv(OUTPUT_PATH, index=False, sep=OUTPUT_DELIMITER, encoding='utf-8-sig', quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
         'print(f"Saved {OUTPUT_PATH} ({len(df_clean)} rows x {df_clean.shape[1]} cols)")',
+        'print("METRICS_JSON:" + _metrics_json.dumps({"rows_after": len(df_clean), "cols_after": int(df_clean.shape[1]), "quarantine_count": len(quarantine) if "quarantine" in globals() else 0}))',
     ]
     return "\n".join(lines)

@@ -23,13 +23,79 @@ from dqt.storage.history import HistoryError, HistoryStore
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 
+
+@app.middleware("http")
+async def _no_cache_index(request: Request, call_next: Any) -> Response:
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+    return response
+
 # In-memory session state (strictly local, single-user desktop tool)
 _STATE: dict[str, Any] = {
     "result": None,
     "frame": None,
+    "raw_frame": None,
     "demo_active": False,
     "schema_mapping": {},
+    "schema_overrides": [],
+    "ambiguous_columns": [],
+    "analysis_revision": 0,
 }
+
+
+def _extract_column_samples(frame: Any, col_name: str, limit: int = 5) -> list[str]:
+    """Return up to `limit` distinct non-null string samples strictly for UI display."""
+    if frame is None or col_name not in frame.columns:
+        return []
+    seen: list[str] = []
+    for val in frame[col_name].dropna().tolist():
+        s = str(val).strip()
+        if not s or s.lower() in {"nan", "none", "null", "n/a", "na"}:
+            continue
+        if s not in seen:
+            seen.append(s)
+        if len(seen) >= limit:
+            break
+    return seen
+
+
+def _detect_ambiguous_columns(raw_frame: Any, schema_mapping: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Build UI-only list of ambiguous columns from schema_mapping details."""
+    if raw_frame is None or not schema_mapping:
+        return []
+    details = schema_mapping.get("details") or schema_mapping.get("columns") or []
+    ambiguous: list[dict[str, Any]] = []
+    cols = [str(c) for c in raw_frame.columns]
+    for item in details:
+        if not isinstance(item, dict):
+            continue
+        reason = str(item.get("reason") or "")
+        src = str(item.get("source") or item.get("column") or "")
+        if not src or src not in cols:
+            continue
+        candidates = list(item.get("candidates") or [])
+        is_ambig = bool(
+            item.get("ambiguous")
+            or reason in ("low_margin", "collision", "below_threshold_partial", "ambiguous")
+            or (
+                item.get("mapped_to") is None
+                and len(candidates) >= 1
+                and float(item.get("score") or 0.0) >= 0.30
+            )
+        )
+        if not is_ambig:
+            continue
+        ambiguous.append(
+            {
+                "column_index": cols.index(src),
+                "source": src,
+                "reason": reason or "ambiguous",
+                "candidates": candidates[:2],
+                "samples": _extract_column_samples(raw_frame, src, limit=5),
+            }
+        )
+    return ambiguous
 
 
 def _serialize_result(
@@ -90,6 +156,9 @@ def _serialize_result(
         "generated_at": result.generated_at.isoformat(),
         "demo_active": demo_active,
         "schema_mapping": schema_mapping or {},
+        "analysis_revision": int(_STATE.get("analysis_revision") or 0),
+        "ambiguous_columns": list(_STATE.get("ambiguous_columns") or []),
+        "schema_overrides": list(_STATE.get("schema_overrides") or []),
         "components": {
             "score": round(float(comp.score), 2),
             "missing_ratio": round(float(comp.missing_ratio), 4),
@@ -138,8 +207,12 @@ def load_demo(kind: str) -> dict[str, Any]:
 
     _STATE["result"] = result
     _STATE["frame"] = dataset.frame
+    _STATE["raw_frame"] = dataset.frame.copy(deep=True)
     _STATE["demo_active"] = True
     _STATE["schema_mapping"] = dataset.schema_mapping
+    _STATE["schema_overrides"] = []
+    _STATE["ambiguous_columns"] = _detect_ambiguous_columns(dataset.frame, dataset.schema_mapping)
+    _STATE["analysis_revision"] = int(_STATE.get("analysis_revision") or 0) + 1
     try:
         HistoryStore().record(result)
     except HistoryError:
@@ -198,8 +271,12 @@ async def analyze_upload(
 
     _STATE["result"] = result
     _STATE["frame"] = dataset.frame
+    _STATE["raw_frame"] = dataset.frame.copy(deep=True)
     _STATE["demo_active"] = False
     _STATE["schema_mapping"] = dataset.schema_mapping
+    _STATE["schema_overrides"] = []
+    _STATE["ambiguous_columns"] = _detect_ambiguous_columns(dataset.frame, dataset.schema_mapping)
+    _STATE["analysis_revision"] = int(_STATE.get("analysis_revision") or 0) + 1
     try:
         HistoryStore().record(result)
     except HistoryError:
@@ -241,6 +318,85 @@ def _dimensions(result: Any) -> dict[str, float]:
     }
 
 
+@app.post("/api/analyze/resolve-schema")
+def resolve_schema(payload: dict[str, Any]) -> dict[str, Any]:
+    from dqt.application.analyze import analyze_dataset
+    from dqt.ingestion.local_schema_mapper import FIELD_ALIASES
+    from dqt.models import Dataset
+
+    raw_frame = _STATE.get("raw_frame")
+    result = _STATE.get("result")
+    if raw_frame is None or result is None:
+        raise HTTPException(status_code=404, detail="No hay un dataset cargado.")
+
+    try:
+        column_index = int(payload["column_index"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="column_index debe ser un entero válido.") from exc
+
+    cols = [str(c) for c in raw_frame.columns]
+    if column_index < 0 or column_index >= len(cols):
+        raise HTTPException(status_code=400, detail="column_index fuera de rango.")
+
+    source = str(payload.get("source") or "")
+    if cols[column_index] != source:
+        raise HTTPException(
+            status_code=400,
+            detail=f"source {source!r} no coincide con la columna en column_index={column_index} ({cols[column_index]!r}).",
+        )
+
+    decision = str(payload.get("decision") or "")
+    allowed_fields = set(FIELD_ALIASES.keys()) | {"keep_unmapped"}
+    if decision not in allowed_fields:
+        raise HTTPException(
+            status_code=400,
+            detail=f"decision inválida: {decision!r}. Debe ser un campo canónico permitido o 'keep_unmapped'.",
+        )
+
+    override = {
+        "column_index": column_index,
+        "source": source,
+        "decision": decision,
+        "candidates": [str(c) for c in (payload.get("candidates") or [])][:5],
+        "reason": str(payload.get("reason") or "manual_review"),
+    }
+
+    # Replace any prior override for the same column_index so decisions can be changed.
+    overrides: list[dict[str, Any]] = [
+        ov for ov in (_STATE.get("schema_overrides") or [])
+        if int(ov.get("column_index", -1)) != column_index
+    ]
+    overrides.append(override)
+    _STATE["schema_overrides"] = overrides
+
+    # Rebuild active frame from raw_frame applying all overrides (no mutation of raw_frame).
+    rename_map: dict[str, str] = {}
+    for ov in overrides:
+        if ov["decision"] != "keep_unmapped":
+            rename_map[ov["source"]] = ov["decision"]
+    rebuilt = raw_frame.copy(deep=True).rename(columns=rename_map)
+
+    ds = Dataset(
+        frame=rebuilt,
+        file_name=result.file_name,
+        source_type=result.source_type,
+        sheet=result.sheet,
+    )
+    new_result = analyze_dataset(ds)
+    _STATE["frame"] = rebuilt
+    _STATE["result"] = new_result
+    _STATE["analysis_revision"] = int(_STATE.get("analysis_revision") or 0) + 1
+
+    return {
+        "has_result": True,
+        **_serialize_result(
+            new_result,
+            demo_active=bool(_STATE.get("demo_active")),
+            schema_mapping=_STATE.get("schema_mapping"),
+        ),
+    }
+
+
 @app.post("/api/clean/suggest")
 def suggest_clean() -> dict[str, Any]:
     from dqt.cleaning import suggest_plan_from_result
@@ -252,6 +408,7 @@ def suggest_clean() -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="No hay un dataset cargado.")
     plan = suggest_plan_from_result(result, frame)
     plan["schema_mapping"] = _STATE.get("schema_mapping", {})
+    plan["schema_overrides"] = list(_STATE.get("schema_overrides") or [])
     if result.sheet:
         plan["sheet_name"] = result.sheet
     return plan_with_schema(plan)
@@ -265,6 +422,7 @@ def export_clean_script(payload: dict[str, Any]) -> dict[str, str]:
     result = _STATE["result"]
     file_name = result.file_name if result is not None else "input.csv"
     payload.setdefault("schema_mapping", _STATE.get("schema_mapping", {}))
+    payload.setdefault("schema_overrides", list(_STATE.get("schema_overrides") or []))
     if result is not None and result.sheet:
         payload.setdefault("sheet_name", result.sheet)
     # Defensive: ensure the declarative schema is always in the plan so the
@@ -407,6 +565,9 @@ def apply_clean(payload: dict[str, Any]) -> dict[str, Any]:
         "score_after": round(float(new_result.components.score), 2),
         "rows_affected": stats["rows_affected"],
         "rows_removed": stats["rows_removed"],
+        "rows_after": stats.get("rows_after"),
+        "removed_row_indices": stats.get("removed_row_indices", []),
+        "steps": stats.get("steps", []),
         "conversion_errors": len(stats["conversion_errors"]),
         "quarantine": stats.get("quarantine", []),
         "declarative_applied": stats.get("declarative_applied", False),
@@ -497,7 +658,14 @@ def get_history() -> list[dict[str, Any]]:
     ]
 
 
-# Serve built React frontend if available
-_DIST = Path(__file__).parent / "frontend" / "dist"
+# Serve built React frontend if available (supports PyInstaller frozen mode)
+import sys as _sys
+
+_BASE_DIR = (
+    Path(getattr(_sys, "_MEIPASS", Path(_sys.executable).resolve().parent))
+    if getattr(_sys, "frozen", False)
+    else Path(__file__).parent
+)
+_DIST = _BASE_DIR / "frontend" / "dist"
 if _DIST.exists():
     app.mount("/", StaticFiles(directory=str(_DIST), html=True), name="frontend")
