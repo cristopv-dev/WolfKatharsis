@@ -5,10 +5,13 @@ import '@fontsource/instrument-sans/400.css'
 import '@fontsource/instrument-sans/600.css'
 import '@fontsource/space-mono/400.css'
 import './index.css'
+import { LanguageProvider } from './i18n.tsx'
 import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <LanguageProvider>
+      <App />
+    </LanguageProvider>
   </StrictMode>,
 )

@@ -15,6 +15,7 @@ import {
   AlertTriangle,
 } from 'lucide-react'
 import CleaningPanel from './CleaningPanel'
+import { LanguageSwitcher } from './components/LanguageSwitcher'
 import type {
   Finding,
   HistoryRecord,
@@ -423,6 +424,9 @@ export default function App() {
               )}
             </div>
           )}
+          <div className="ml-auto flex items-center">
+            <LanguageSwitcher />
+          </div>
         </header>
 
         {/* Content Area */}
