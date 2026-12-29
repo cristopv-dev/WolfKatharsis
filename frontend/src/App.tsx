@@ -587,17 +587,17 @@ export default function App() {
           {step === 'diagnostico' && !result && (
             <div className="bg-surface border border-dashed border-border rounded-lg p-10 text-center">
               <p className="font-display font-semibold text-base text-ink">
-                Aún no hay un análisis activo
+                {t('empty_diag_title')}
               </p>
               <p className="text-sm text-ink-muted mt-1 mb-4">
-                Carga un CSV/XLSX o prueba un dataset sintético para ver el diagnóstico.
+                {t('empty_diag_desc')}
               </p>
               <button
                 type="button"
                 onClick={() => loadDemo('dirty')}
                 className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:bg-primary-hover cursor-pointer"
               >
-                Cargar dataset de ejemplo
+                {t('empty_diag_btn')}
               </button>
             </div>
           )}
