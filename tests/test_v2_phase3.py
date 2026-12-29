@@ -212,11 +212,11 @@ def test_resolve_schema_validation_and_end_to_end_audit() -> None:
         {
             "column_index": 1,
             "source": "dato_raro",
-            "decision": "city",
-            "candidates": ["city", "country"],
+            "decision": "email",
+            "candidates": ["email", "phone"],
             "reason": "manual_override",
         }
     )
     assert changed["analysis_revision"] == 3
     assert len(changed["schema_overrides"]) == 1
-    assert changed["schema_overrides"][0]["decision"] == "city"
+    assert changed["schema_overrides"][0]["decision"] == "email"
