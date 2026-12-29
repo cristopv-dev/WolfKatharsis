@@ -22,6 +22,7 @@ from rapidfuzz.fuzz import token_sort_ratio
 
 from .models import QualityResult
 from .rules.duplicates import is_person_name_column
+from .step_registry import StepExecutionSummary
 
 
 def _strip_accents(value: str) -> str:
@@ -1601,6 +1602,8 @@ def run_plan_on_copy(
     columns_added: list[str] = []
     columns_removed: list[str] = []
     conversion_errors: list[dict[str, Any]] = []
+    removed_row_indices: list[int] = []
+    step_summary = StepExecutionSummary()
 
     has_cleaning_actions = bool(
         ops
@@ -1778,6 +1781,18 @@ def run_plan_on_copy(
         elif strategy == "constant":
             after[col] = after[col].where(~miss_mask, const_val)
         elif strategy == "drop_rows":
+            dropped_indices = [int(i) for i in after.index[miss_mask]]
+            if dropped_indices:
+                for idx in dropped_indices:
+                    if idx not in removed_row_indices:
+                        removed_row_indices.append(idx)
+                step_summary.record(
+                    step_id=f"missing:drop_rows:{col}",
+                    effect="remove_rows",
+                    affected_rows=len(dropped_indices),
+                    affected_columns=[str(col)],
+                    removed_row_indices=dropped_indices,
+                )
             after = after.loc[~miss_mask].copy()
         elif strategy == "drop_column":
             after = after.drop(columns=[col])
@@ -1785,10 +1800,20 @@ def run_plan_on_copy(
 
     # 4. Deduplication
     rows_before_dedup = len(after)
-    removed_row_indices: list[int] = []
     if drop_duplicates:
         dup_mask = after.duplicated(keep=dup_keep)
-        removed_row_indices = [int(i) for i in after.index[dup_mask]]
+        exact_removed = [int(i) for i in after.index[dup_mask]]
+        for idx in exact_removed:
+            if idx not in removed_row_indices:
+                removed_row_indices.append(idx)
+        if exact_removed:
+            step_summary.record(
+                step_id="dedup:exact",
+                effect="remove_rows",
+                affected_rows=len(exact_removed),
+                affected_columns=[str(c) for c in after.columns],
+                removed_row_indices=exact_removed,
+            )
         after = after.loc[~dup_mask].copy()
     rows_removed_dedup = rows_before_dedup - len(after)
 
@@ -1867,30 +1892,43 @@ def run_plan_on_copy(
         after, quarantine = _apply_decl(after, declarative)
         rows_removed_declarative = rows_before_decl - len(after)
         if quarantine:
+            for q in quarantine:
+                if q.get("row") is not None:
+                    q_pos = int(q["row"])
+                    if 0 <= q_pos < len(origin_index):
+                        q["row"] = origin_index[q_pos]
             stats.setdefault("quarantine", []).extend(quarantine)
         stats["declarative_applied"] = True
         if rows_removed_declarative > 0:
             decl_removed_indices = [
-                origin_index[int(q["row"])]
-                if 0 <= int(q["row"]) < len(origin_index)
-                else int(q["row"])
+                int(q["row"])
                 for q in (quarantine or [])
                 if q.get("rule") == "dedup:key" and q.get("row") is not None
             ]
             if not decl_removed_indices:
                 kept_set = set(after.index.tolist())
                 decl_removed_indices = [
-                    int(i) for i in pre_decl_index if i not in kept_set
+                    origin_index[i] if 0 <= i < len(origin_index) else int(i)
+                    for i in pre_decl_index
+                    if i not in kept_set
                 ]
             if decl_removed_indices:
                 existing = stats.setdefault("removed_row_indices", [])
                 for idx in decl_removed_indices:
                     if idx not in existing:
                         existing.append(idx)
-            stats.setdefault("steps", []).append({
-                "rule_id": "declarative_dedup",
-                "rows_removed": int(rows_removed_declarative),
-            })
+            step_summary.record(
+                step_id="rule:dedup",
+                effect="remove_rows",
+                affected_rows=int(rows_removed_declarative),
+                affected_columns=list(
+                    (declarative.get("rules", {}).get("dedup") or {}).get("key_columns") or []
+                ),
+                removed_row_indices=decl_removed_indices,
+                rows_removed=int(rows_removed_declarative),
+            )
+
+    stats["steps"] = step_summary.to_list()
 
     stats["rows_after"] = int(len(after))
     stats["rows_removed"] = int(len(before) - len(after))
@@ -2280,7 +2318,9 @@ def generate_python_script(plan: dict[str, Any], input_file: str = "input.csv") 
     ]
 
     lines += [
+        "import json as _metrics_json",
         "df_clean.to_csv(OUTPUT_PATH, index=False, sep=OUTPUT_DELIMITER, encoding='utf-8-sig', quoting=_csv.QUOTE_MINIMAL, lineterminator='\\n')",
         'print(f"Saved {OUTPUT_PATH} ({len(df_clean)} rows x {df_clean.shape[1]} cols)")',
+        'print("METRICS_JSON:" + _metrics_json.dumps({"rows_after": len(df_clean), "cols_after": int(df_clean.shape[1]), "quarantine_count": len(quarantine) if "quarantine" in globals() else 0}))',
     ]
     return "\n".join(lines)
