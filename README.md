@@ -1,6 +1,20 @@
 <p align="center">
-  <img src="docs/assets/wolfkatharsis-banner.png" alt="WolfKatharsis — Local-First Causal Data Cleaning & Schema Inference" width="100%" />
+  <a href="https://github.com/cristopv-dev/WolfKatharsis/releases/tag/v2.0.0">
+    <img src="docs/assets/wolfkatharsis-banner-v2.jpeg" alt="WolfKatharsis — Local-First Causal Data Cleaning & Schema Inference" width="100%" />
+  </a>
 </p>
+
+## Direct Download / Descarga Directa (v2.0.0)
+
+| Sistema / OS | Arquitectura / Arch | Descarga / Download |
+|---|---|---|
+| Windows | x64 | [![Windows](https://img.shields.io/badge/Windows-Download-0078D6?style=flat&logo=windows&logoColor=white)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-Windows-x64.zip) |
+| macOS | Apple Silicon (arm64) | [![macOS](https://img.shields.io/badge/macOS-Download-000000?style=flat&logo=apple&logoColor=white)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-macOS-arm64.tar.gz) |
+| Linux | x64 | [![Linux](https://img.shields.io/badge/Linux-Download-FCC624?style=flat&logo=linux&logoColor=black)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-Linux-x64.tar.gz) |
+
+> **EN:** Extract the archive and run `WolfKatharsis` (`WolfKatharsis.exe` on Windows) — no Python or Node.js required. Binaries are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
+>
+> **ES:** Descomprime el archivo y ejecuta `WolfKatharsis` (`WolfKatharsis.exe` en Windows), sin instalar Python ni Node.js. Los binarios no están firmados todavía, por lo que Windows SmartScreen o macOS Gatekeeper pueden mostrar un aviso en el primer inicio.
 
 <h1 align="center">WolfKatharsis</h1>
 
@@ -33,7 +47,7 @@ WolfKatharsis helps teams inspect and clean CSV and Excel data with transparent,
 
 The original input is not overwritten. Cleaning operations run on a copy, and audit/quarantine fields preserve context for review.
 
-## Quick start
+## Para desarrolladores / For developers
 
 ### Requirements
 
