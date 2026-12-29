@@ -140,6 +140,12 @@ def _parse_money_shared(value) -> float | None:
     return _decl_parse_money(value)
 
 
+def _format_plain_number(value: float) -> str:
+    """Format a float without scientific notation and without losing decimals."""
+    text = f"{value:.10f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
 def normalize_entity_name(value: Any) -> str:
     """Normalize Latin American and Spanish legal forms and trade abbreviations."""
     text = unicodedata.normalize("NFKD", str(value).casefold())
@@ -1630,7 +1636,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 before_val = s_str
                 parsed = _parse_money_shared(s_str)
                 if parsed is not None:
-                    after_val = f"{parsed:g}"
+                    after_val = _format_plain_number(parsed)
             if before_val is not None and after_val is not None and before_val != after_val:
                 examples.append({"before": before_val, "after": after_val})
         if not examples and rid.startswith("convert_types") and cols and cols[0] in frame.columns:
@@ -1640,7 +1646,7 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
                 s_val = str(raw_val)
                 parsed = _parse_money_shared(s_val)
                 if parsed is not None:
-                    after_str = f"{parsed:g}"
+                    after_str = _format_plain_number(parsed)
                     if s_val != after_str:
                         examples.append({"before": s_val, "after": after_str})
                 if len(examples) >= 3:

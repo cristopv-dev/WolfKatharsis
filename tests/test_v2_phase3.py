@@ -75,6 +75,49 @@ def test_city_is_not_suggested_as_standalone_duplicate_key() -> None:
     assert ["city"] not in plan["available_key_subsets"]
 
 
+def test_convert_types_example_formats_large_amount_without_scientific_notation() -> None:
+    frame = pd.DataFrame({"gross_amount": ["$1.234.567,89", "$2.000,00"]})
+    result = QualityResult(
+        file_name="amounts.csv",
+        source_type="csv",
+        sheet=None,
+        rows=2,
+        columns=1,
+        components=QualityComponents(
+            score=90.0,
+            missing_ratio=0.0,
+            duplicate_ratio=0.0,
+            invalid_type_ratio=0.0,
+            consistency_ratio=0.0,
+            missing_penalty=0.0,
+            duplicate_penalty=0.0,
+            invalid_type_penalty=0.0,
+            consistency_penalty=0.0,
+        ),
+        findings=[
+            Finding(
+                code="INVALID_DATA_TYPE",
+                rule_name="invalid_data_type",
+                category="types",
+                column="gross_amount",
+                severity=Severity.HIGH,
+                affected_count=2,
+                description="Valores monetarios como texto",
+                explanation="Se requieren números",
+                recommendation="Convertir a numeric",
+            )
+        ],
+        column_profiles=[],
+        generated_at=datetime.now(timezone.utc),
+        engine_version="2.0.0",
+    )
+
+    plan = suggest_plan_from_result(result, frame)
+    rec = next(r for r in plan["recommendations"] if r["rule_id"] == "convert_types:gross_amount")
+    assert rec["examples"][0] == {"before": "$1.234.567,89", "after": "1234567.89"}
+    assert "e+" not in rec["examples"][0]["after"].lower()
+
+
 def test_generate_python_script_audit_header_and_version_check() -> None:
     plan = {
         "operations": [],
