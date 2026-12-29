@@ -17,13 +17,11 @@
 
 | Sistema / OS | Arquitectura / Arch | Descarga / Download |
 |---|---|---|
-| Windows | x64 | [![Windows](https://img.shields.io/badge/Windows-Download-0078D6?style=flat&logo=windows&logoColor=white)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-Windows-x64.zip) |
-| macOS | Apple Silicon (arm64) | [![macOS](https://img.shields.io/badge/macOS-Download-000000?style=flat&logo=apple&logoColor=white)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-macOS-arm64.tar.gz) |
-| Linux | x64 | [![Linux](https://img.shields.io/badge/Linux-Download-FCC624?style=flat&logo=linux&logoColor=black)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-Linux-x64.tar.gz) |
+| Windows (Installer) | x64 | [![Windows](https://img.shields.io/badge/Windows-Download-0078D6?style=flat&logo=windows&logoColor=white)](https://github.com/cristopv-dev/WolfKatharsis/releases/download/v2.0.0/WolfKatharsis-Setup-2.0.0-Windows-x64.exe) |
 
-> **EN:** Extract the archive and run `WolfKatharsis` (`WolfKatharsis.exe` on Windows) — no Python or Node.js required. Binaries are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
+> **EN:** Run `WolfKatharsis-Setup-2.0.0-Windows-x64.exe` (no admin rights, Python, or Node.js required). A portable `.zip` is also attached to the release. Binaries are currently unsigned, so Windows SmartScreen may show a warning on first launch. macOS and Linux installers will be added to the table once verified.
 >
-> **ES:** Descomprime el archivo y ejecuta `WolfKatharsis` (`WolfKatharsis.exe` en Windows), sin instalar Python ni Node.js. Los binarios no están firmados todavía, por lo que Windows SmartScreen o macOS Gatekeeper pueden mostrar un aviso en el primer inicio.
+> **ES:** Ejecuta `WolfKatharsis-Setup-2.0.0-Windows-x64.exe` (sin permisos de administrador, Python ni Node.js). También hay un `.zip` portable adjunto en la release. Los binarios no están firmados todavía, por lo que Windows SmartScreen puede mostrar un aviso en el primer inicio. Los enlaces de macOS y Linux se añadirán cuando sean verificados.
 
 <h1 align="center">WolfKatharsis</h1>
 

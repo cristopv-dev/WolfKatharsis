@@ -222,6 +222,35 @@ export default function App() {
   }
 
   const { t } = useLanguage()
+  const [shutdownToken] = useState<string>(() => {
+    try {
+      const m = window.location.hash.match(/token=([^&]+)/)
+      if (m) {
+        const tok = decodeURIComponent(m[1])
+        sessionStorage.setItem('wk_shutdown_token', tok)
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        return tok
+      }
+      return sessionStorage.getItem('wk_shutdown_token') || ''
+    } catch {
+      return ''
+    }
+  })
+  const [appClosed, setAppClosed] = useState(false)
+  const quitApp = async () => {
+    if (!shutdownToken) return
+    try {
+      const r = await fetch('/api/shutdown', {
+        method: 'POST',
+        headers: { 'X-Shutdown-Token': shutdownToken },
+      })
+      if (r.ok) {
+        setAppClosed(true)
+      }
+    } catch {
+      setError('No se pudo cerrar la aplicación.')
+    }
+  }
   const clearSession = () => {
     setResult(null)
     setCleanedApplied(false)
@@ -242,6 +271,17 @@ export default function App() {
     { id: 'exportar', label: t('nav_export'), icon: <Share size={17} /> },
     { id: 'ajustes', label: t('nav_settings'), icon: <Info size={17} /> },
   ]
+
+  if (appClosed) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-canvas text-ink p-6">
+        <div className="bg-surface border border-border rounded-xl p-8 max-w-md text-center flex flex-col gap-2">
+          <h1 className="font-display font-bold text-xl text-ink">{t('app_closed_title')}</h1>
+          <p className="text-sm text-ink-muted">{t('app_closed_desc')}</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-ink">
@@ -450,6 +490,15 @@ export default function App() {
               </button>
             )}
             <LanguageSwitcher />
+            {shutdownToken && (
+              <button
+                type="button"
+                onClick={quitApp}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-ink-muted hover:text-error hover:border-error/40 transition-colors cursor-pointer"
+              >
+                {t('quit_app')}
+              </button>
+            )}
           </div>
         </header>
 
