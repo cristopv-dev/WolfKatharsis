@@ -142,7 +142,11 @@ def _parse_money_shared(value) -> float | None:
 
 def _format_plain_number(value: float) -> str:
     """Format a float without scientific notation and without losing decimals."""
-    text = f"{value:.10f}".rstrip("0").rstrip(".")
+    from decimal import Decimal
+
+    text = format(Decimal(str(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
     return text or "0"
 
 
