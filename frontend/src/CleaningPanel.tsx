@@ -802,7 +802,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                 Plan JSON
               </button>
             </div>
-            <button type="button" onClick={downloadScript} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer">
+            <button type="button" onClick={downloadScript} disabled={!script} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
               <Download size={13} /> Descargar .py
             </button>
           </div>

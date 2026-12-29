@@ -180,6 +180,37 @@ def test_run_plan_on_copy_dedup_indices_from_quarantine_and_original_index() -> 
     )
 
 
+def test_run_plan_on_copy_maps_quarantine_indices_via_origin_index() -> None:
+    frame = pd.DataFrame(
+        {
+            "order_id": ["a", "a", "b", "B"],
+            "amount": [0, 0, 1, 2],
+        }
+    )
+    plan = {
+        "operations": [],
+        "drop_duplicates": True,
+        "dup_keep": "first",
+        "declarative": {
+            "rules": {
+                "dedup": {
+                    "enabled": True,
+                    "key_columns": ["order_id"],
+                    "normalize": "casefold",
+                    "keep": "first",
+                }
+            }
+        },
+    }
+
+    after, stats = run_plan_on_copy(frame, plan)
+
+    assert len(after) == 2
+    assert stats["rows_after"] == 2
+    assert stats["rows_removed"] == 2
+    assert stats["removed_row_indices"] == [1, 3]
+
+
 def test_generate_python_script_preserves_sheet_name() -> None:
     plan = {
         "operations": [],

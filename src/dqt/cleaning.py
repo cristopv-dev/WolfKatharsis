@@ -1840,6 +1840,7 @@ def run_plan_on_copy(
             after.columns = [str(c).strip() for c in after.columns]
             columns_added = [str(c).strip() for c in columns_added]
 
+    origin_index = [int(i) for i in after.index]
     after = after.reset_index(drop=True)
     total_rows_removed = len(before) - len(after)
 
@@ -1870,7 +1871,9 @@ def run_plan_on_copy(
         stats["declarative_applied"] = True
         if rows_removed_declarative > 0:
             decl_removed_indices = [
-                int(q["row"])
+                origin_index[int(q["row"])]
+                if 0 <= int(q["row"]) < len(origin_index)
+                else int(q["row"])
                 for q in (quarantine or [])
                 if q.get("rule") == "dedup:key" and q.get("row") is not None
             ]
