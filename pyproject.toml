@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wolfkatharsis"
-version = "1.0.1"
+version = "2.0.0"
 description = "WolfKatharsis provides local-first causal data cleaning, offline multilingual schema inference without API keys, and reproducible audits. Limpieza causal local, inferencia semántica multilingüe sin API Keys y auditoría de datos reproducible."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"

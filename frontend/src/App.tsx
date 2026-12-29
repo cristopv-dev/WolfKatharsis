@@ -244,7 +244,7 @@ export default function App() {
                 WolfKatharsis
               </span>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-ink-muted">v1.0.1</span>
+                <span className="font-mono text-[13px] text-ink-muted">v2.0.0</span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[11px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-success" />
                   Local-first
