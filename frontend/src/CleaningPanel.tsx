@@ -360,7 +360,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         <details open className="bg-surface border border-border rounded-lg overflow-hidden">
           <summary className="px-5 py-3 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
             <span>¿Por qué se recomienda este plan?</span>
-            <span className="font-mono text-[11px] font-normal text-ink-muted">
+            <span className="font-mono text-[13px] font-normal text-ink-muted">
               {recommendations.length} {recommendations.length === 1 ? 'paso' : 'pasos'} · {skippedRules.length} {skippedRules.length === 1 ? 'omitida' : 'omitidas'}
             </span>
           </summary>
@@ -374,25 +374,25 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                       <span className="font-mono font-semibold text-primary">
                         {rec.order}. {rec.rule_id}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-surface border border-border font-mono text-[10px] text-ink-muted">
+                      <span className="px-2 py-0.5 rounded-full bg-surface border border-border font-mono text-[13px] text-ink-muted">
                         {rec.evidence}
                       </span>
                     </div>
                     <p className="text-ink">{rec.why}</p>
                     {rec.samples.length > 0 && (
-                      <div className="mt-1 font-mono text-[10px] text-ink-muted">
+                      <div className="mt-1 font-mono text-[13px] text-ink-muted">
                         Muestras reales: {rec.samples.map((s) => `"${s}"`).join(', ')}
                       </div>
                     )}
                     {rec.caution && (
-                      <div className="mt-1 text-[11px] text-warning font-medium">⚠ {rec.caution}</div>
+                      <div className="mt-1 text-[13px] text-warning font-medium">⚠ {rec.caution}</div>
                     )}
                   </li>
                 ))}
               </ul>
             )}
             {skippedRules.length > 0 && (
-              <details className="text-[11px] text-ink-muted">
+              <details className="text-[13px] text-ink-muted">
                 <summary className="cursor-pointer font-semibold text-ink">
                   Ver {skippedRules.length} {skippedRules.length === 1 ? 'regla omitida' : 'reglas omitidas'} y por qué
                 </summary>
@@ -422,12 +422,12 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                   <span>
                     <span className="font-semibold text-ink inline-flex items-center gap-1.5">
                       {op.title}
-                      <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-border text-[9px] text-ink-muted cursor-help" title={op.guide}>?</span>
+                      <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-border text-[13px] text-ink-muted cursor-help" title={op.guide}>?</span>
                     </span>
-                    <span className="font-mono text-[10px] text-primary block">{op.id}</span>
+                    <span className="font-mono text-[13px] text-primary block">{op.id}</span>
                     <span className="text-ink-muted">{op.desc}</span>
                     {guidedMode && (
-                      <span className="block mt-1 text-[11px] text-secondary leading-snug">{op.guide}</span>
+                      <span className="block mt-1 text-[13px] text-secondary leading-snug">{op.guide}</span>
                     )}
                   </span>
                 </label>
@@ -462,7 +462,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                               setPreview(null)
                               setCaseColumns((prev) => (sel ? prev.filter((x) => x !== c) : [...prev, c]))
                             }}
-                            className={`px-2 py-0.5 rounded-full font-mono text-[10px] border cursor-pointer ${sel ? 'bg-primary text-white border-primary' : 'bg-surface text-ink-muted border-border'}`}
+                            className={`px-2 py-0.5 rounded-full font-mono text-[13px] border cursor-pointer ${sel ? 'bg-primary text-white border-primary' : 'bg-surface text-ink-muted border-border'}`}
                           >
                             {c}
                           </button>
@@ -488,7 +488,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         <div className="flex items-center justify-between">
           <h3 className="font-display font-semibold text-sm text-ink inline-flex items-center gap-1.5">
             B. Conversión de tipos (multi-columna)
-            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] text-ink-muted cursor-help" title="flag (_raw_invalid): deja vacío pero guarda copia del valor original. coerce: deja vacío sin copia. report: solo avisa sin modificar.">?</span>
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[13px] text-ink-muted cursor-help" title="flag (_raw_invalid): deja vacío pero guarda copia del valor original. coerce: deja vacío sin copia. report: solo avisa sin modificar.">?</span>
           </h3>
           <button
             type="button"
@@ -502,7 +502,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           </button>
         </div>
         {guidedMode && (
-          <p className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2.5 leading-relaxed">
+          <p className="text-[13px] text-ink-muted bg-surface-low border border-border rounded p-2.5 leading-relaxed">
             Los números deben ser numéricos (sumas/promedios) y las fechas deben ser fechas (orden cronológico).
             Ante fechas ambiguas como <code className="font-mono">01/02/2024</code>, elige explícitamente <code className="font-mono">DD/MM/YYYY</code>, <code className="font-mono">MM/DD/YYYY</code> o <code className="font-mono">ISO YYYY-MM-DD</code>.
             El plan automático prioriza <code className="font-mono">DD/MM/YYYY</code> en <code className="font-mono">created_at</code> y <code className="font-mono">order_date</code>; confirma el locale para otras columnas.
@@ -570,11 +570,11 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               <Plus size={13} /> Agregar
             </button>
           </div>
-          <p className="text-[11px] text-ink-muted">
+          <p className="text-[13px] text-ink-muted">
             El % de nulos por sí solo no decide la estrategia: considera el mecanismo de ausencia (<code className="font-mono">MCAR/MAR/MNAR</code>).
           </p>
           {guidedMode && (
-            <details className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2">
+            <details className="text-[13px] text-ink-muted bg-surface-low border border-border rounded p-2">
               <summary className="cursor-pointer font-semibold text-ink">Guía rápida: ¿Indicador, Mediana, Promedio o Moda?</summary>
               <ul className="mt-1.5 space-y-1 list-disc pl-4">
                 <li><strong>Indicador (<code className="font-mono">_is_missing</code>):</strong> crea una bandera Sí/No sin inventar datos; útil si la ausencia tiene significado propio.</li>
@@ -610,7 +610,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
         <div className="bg-surface border border-border rounded-lg p-5 flex flex-col gap-3">
           <h3 className="font-display font-semibold text-sm text-ink">D. Deduplicación y columnas constantes</h3>
           {guidedMode && (
-            <p className="text-[11px] text-ink-muted bg-surface-low border border-border rounded p-2 leading-relaxed">
+            <p className="text-[13px] text-ink-muted bg-surface-low border border-border rounded p-2 leading-relaxed">
               <strong>drop_duplicates</strong> quita filas 100% idénticas para no duplicar métricas.{' '}
               <strong>flag_duplicate_keys</strong> marca posibles duplicados sin borrarlos.{' '}
               <strong>drop_constant_columns</strong> excluye columnas de un solo valor (consérvalas si luego unirás archivos).
@@ -620,7 +620,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             <input type="checkbox" checked={dropDuplicates} onChange={(e) => { setDropDuplicates(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
             <span>
               <span className="font-semibold text-ink block">Eliminar filas duplicadas exactas</span>
-              <span className="font-mono text-[10px] text-primary">drop_duplicates</span>
+              <span className="font-mono text-[13px] text-primary">drop_duplicates</span>
             </span>
           </label>
           {dropDuplicates && (
@@ -634,12 +634,12 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             <input type="checkbox" checked={dropConstantColumns} onChange={(e) => { setDropConstantColumns(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
             <span>
               <span className="font-semibold text-ink block">Excluir columnas sin varianza (opcional)</span>
-              <span className="font-mono text-[10px] text-primary">drop_constant_columns</span>
+              <span className="font-mono text-[13px] text-primary">drop_constant_columns</span>
             </span>
           </label>
           {availableKeySubsets.length > 0 && (
             <div className="pt-2 border-t border-border flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-ink">Marcar posibles claves duplicadas <span className="font-mono text-[10px] text-primary">flag_duplicate_keys</span></span>
+              <span className="font-semibold text-ink">Marcar posibles claves duplicadas <span className="font-mono text-[13px] text-primary">flag_duplicate_keys</span></span>
               <div className="flex flex-wrap gap-1.5">
                 {availableKeySubsets.map((sub, idx) => {
                   const label = sub.join(' + ')
@@ -654,7 +654,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                           active ? prev.filter((s) => s.join('+') !== sub.join('+')) : [...prev, sub]
                         )
                       }}
-                      className={`px-2 py-0.5 rounded-full font-mono text-[10px] border cursor-pointer ${active ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink-muted border-border'}`}
+                      className={`px-2 py-0.5 rounded-full font-mono text-[13px] border cursor-pointer ${active ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink-muted border-border'}`}
                     >
                       {label}
                     </button>
@@ -704,7 +704,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             ].map(([label, note, b, a]) => (
               <div key={String(label)} className="bg-surface border border-border rounded p-2.5">
                 <div className="text-ink-muted font-sans font-semibold">{label}</div>
-                <div className="text-[10px] font-sans text-ink-muted mb-1">{note}</div>
+                <div className="text-[13px] font-sans text-ink-muted mb-1">{note}</div>
                 <div className="text-ink">{Number(b).toFixed(1)}% → <strong>{Number(a).toFixed(1)}%</strong></div>
               </div>
             ))}
@@ -806,7 +806,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               <Download size={13} /> Descargar .py
             </button>
           </div>
-          <pre className="rounded-md border border-border bg-surface-low p-3 font-mono text-[11px] text-ink overflow-x-auto max-h-64">
+          <pre className="rounded-md border border-border bg-surface-low p-3 font-mono text-[13px] text-ink overflow-x-auto max-h-64">
 {codeTab === 'python' ? script : JSON.stringify(buildPayload(), null, 2)}
           </pre>
         </div>

@@ -245,7 +245,7 @@ export default function App() {
               </span>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[13px] text-ink-muted">v2.0.0</span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container text-[13px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-success" />
                   Local-first
                 </span>
@@ -255,7 +255,7 @@ export default function App() {
 
           {/* Steps */}
           <nav className="flex flex-col gap-1" aria-label="Flujo de análisis">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
+            <p className="text-[13px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
               Flujo de análisis
             </p>
             {navItems.map((item) => {
@@ -341,7 +341,7 @@ export default function App() {
                   {result.rows} filas × {result.columns} columnas · Sin telemetría
                 </span>
                 {Object.keys(result.schema_mapping?.mapping ?? {}).length > 0 && (
-                  <details className="basis-full text-[11px] text-ink-muted">
+                  <details className="basis-full text-[13px] text-ink-muted">
                     <summary className="cursor-pointer">
                       Mapeo semántico local (
                       {Object.keys(result.schema_mapping?.mapping ?? {}).length} columnas)
@@ -590,7 +590,7 @@ export default function App() {
                     className="bg-surface border border-border rounded-lg p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                      <span className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted">
                         {k.label}
                       </span>
                       <span className={`w-2.5 h-2.5 rounded-full ${k.dot}`} />
@@ -820,7 +820,7 @@ export default function App() {
                         </div>
 
                         <div>
-                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
                             Por qué puede afectar la calidad
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
@@ -829,7 +829,7 @@ export default function App() {
                         </div>
 
                         <div>
-                          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
+                          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
                             Recomendación
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
