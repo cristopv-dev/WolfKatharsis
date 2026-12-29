@@ -23,6 +23,14 @@ from dqt.storage.history import HistoryError, HistoryStore
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 
+
+@app.middleware("http")
+async def _no_cache_index(request: Request, call_next: Any) -> Response:
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+    return response
+
 # In-memory session state (strictly local, single-user desktop tool)
 _STATE: dict[str, Any] = {
     "result": None,
