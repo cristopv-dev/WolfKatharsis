@@ -10,8 +10,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
-StepEffect = Literal["modify", "remove_rows", "flag", "review_only"]
-_VALID_EFFECTS: frozenset[str] = frozenset({"modify", "remove_rows", "flag", "review_only"})
+StepEffect = Literal["modify", "remove_rows", "flag", "review_only", "decision"]
+_VALID_EFFECTS: frozenset[str] = frozenset(
+    {"modify", "remove_rows", "flag", "review_only", "decision"}
+)
 
 # Single categorical columns that should never be proposed alone as duplicate keys.
 NON_UNIQUE_CATEGORY_COLUMNS: frozenset[str] = frozenset(
@@ -38,7 +40,7 @@ FRIENDLY_RULE_CATALOG: dict[str, dict[str, Any]] = {
     "date_preference": {
         "friendly_title": "¿Cómo se leen estas fechas?",
         "plain_explanation": "Hay fechas que pueden leerse como día/mes o mes/día. Elige la forma correcta.",
-        "effect": "review_only",
+        "effect": "decision",
     },
     "fix_encoding": {
         "friendly_title": "Corregir caracteres dañados",

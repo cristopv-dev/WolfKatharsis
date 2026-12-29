@@ -95,8 +95,21 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
   const [dropConstantColumns, setDropConstantColumns] = useState(false)
   const [planSummary, setPlanSummary] = useState<string>('')
   const [recommendations, setRecommendations] = useState<
-    { order: number; rule_id: string; columns: string[]; evidence: string; samples: string[]; why: string; caution: string | null }[]
+    {
+      order: number
+      rule_id: string
+      columns: string[]
+      evidence: string
+      samples: string[]
+      why: string
+      caution: string | null
+      friendly_title?: string
+      plain_explanation?: string
+      effect?: 'modify' | 'remove_rows' | 'flag' | 'review_only' | 'decision'
+      examples?: { before: string; after: string }[]
+    }[]
   >([])
+  const [dateChoices, setDateChoices] = useState<Record<string, 'dayfirst' | 'monthfirst'>>({})
   const [skippedRules, setSkippedRules] = useState<{ rule_id: string; reason: string }[]>([])
   const [declarative, setDeclarative] = useState<Record<string, unknown> | null>(null)
 
@@ -317,7 +330,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             <a
               href="/api/export/cleaned"
               download
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-low"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface border border-border text-[13px] font-semibold text-ink hover:bg-surface-low"
             >
               <Download size={13} /> Descargar CSV limpio
             </a>
@@ -334,12 +347,12 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           <h2 className="font-display font-semibold text-base text-ink">
             1. Plan causal de limpieza (multi-columna)
           </h2>
-          <p className="text-xs text-ink-muted mt-0.5">
+          <p className="text-[13px] text-ink-muted mt-0.5">
             Orden de ejecución: Texto → Tipos → Faltantes → Deduplicación → Columnas constantes.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-ink cursor-pointer">
             <input type="checkbox" checked={guidedMode} onChange={toggleGuidedMode} className="accent-primary" />
             Modo guiado
           </label>
@@ -347,7 +360,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             type="button"
             onClick={fetchSuggest}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-border bg-surface-low hover:bg-surface-mid text-xs font-semibold text-ink cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-border bg-surface-low hover:bg-surface-mid text-[13px] font-semibold text-ink cursor-pointer"
           >
             <Sparkles size={14} className="text-primary" />
             Sugerir plan automático
@@ -364,33 +377,128 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               {recommendations.length} {recommendations.length === 1 ? 'paso' : 'pasos'} · {skippedRules.length} {skippedRules.length === 1 ? 'omitida' : 'omitidas'}
             </span>
           </summary>
-          <div className="px-5 pb-4 pt-2 border-t border-border flex flex-col gap-3 text-xs">
+          <div className="px-5 pb-4 pt-2 border-t border-border flex flex-col gap-3 text-[13px]">
             <p className="text-ink leading-relaxed">{planSummary}</p>
-            {recommendations.length > 0 && (
-              <ul className="space-y-2 list-none p-0 m-0">
-                {recommendations.map((rec) => (
-                  <li key={`${rec.order}-${rec.rule_id}`} className="rounded-md border border-border bg-surface-low p-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                      <span className="font-mono font-semibold text-primary">
-                        {rec.order}. {rec.rule_id}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-surface border border-border font-mono text-[13px] text-ink-muted">
-                        {rec.evidence}
-                      </span>
+            {recommendations.length > 0 && (() => {
+              const EFFECT_META: Record<string, { label: string; border: string; badge: string }> = {
+                decision: { label: 'Necesita tu decisión', border: 'border-l-4 border-l-warning', badge: 'bg-warning/10 text-warning border-warning/30' },
+                modify: { label: 'Modifica datos', border: 'border-l-4 border-l-primary', badge: 'bg-primary/10 text-primary border-primary/30' },
+                remove_rows: { label: 'Elimina filas', border: 'border-l-4 border-l-error', badge: 'bg-error/10 text-error border-error/30' },
+                flag: { label: 'Agrega una marca', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
+                review_only: { label: 'Solo se marcará', border: 'border-l-4 border-l-secondary', badge: 'bg-secondary/10 text-secondary border-secondary/30' },
+              }
+              const groupOf = (rec: (typeof recommendations)[number]) => {
+                if (rec.effect === 'decision' || rec.rule_id.startsWith('date_preference')) return 'decision'
+                if (rec.effect === 'remove_rows' || rec.effect === 'modify') return 'modify'
+                return 'flag'
+              }
+              const sections = [
+                { key: 'decision', title: 'Necesitan tu decisión', items: recommendations.filter((r) => groupOf(r) === 'decision') },
+                { key: 'modify', title: 'Se corregirá o eliminará', items: recommendations.filter((r) => groupOf(r) === 'modify') },
+                { key: 'flag', title: 'Solo se marcará', items: recommendations.filter((r) => groupOf(r) === 'flag') },
+              ].filter((s) => s.items.length > 0)
+
+              return (
+                <div className="space-y-5">
+                  {sections.map((section) => (
+                    <div key={section.key} className="space-y-2.5">
+                      <h4 className="font-display font-semibold text-base text-ink flex items-center justify-between">
+                        <span>{section.title}</span>
+                        <span className="font-mono text-[13px] font-normal text-ink-muted">
+                          {section.items.length} {section.items.length === 1 ? 'paso' : 'pasos'}
+                        </span>
+                      </h4>
+                      <ul className="space-y-3 list-none p-0 m-0">
+                        {section.items.map((rec) => {
+                          const effKey = rec.rule_id.startsWith('date_preference') ? 'decision' : (rec.effect || 'modify')
+                          const meta = EFFECT_META[effKey] || EFFECT_META.modify
+                          const isDateDecision = rec.rule_id.startsWith('date_preference')
+                          const dateCol = isDateDecision ? rec.rule_id.split(':')[1] || '' : ''
+                          const chosenDate = dateChoices[dateCol]
+
+                          return (
+                            <li
+                              key={`${rec.order}-${rec.rule_id}`}
+                              className={`rounded-xl border border-border bg-surface p-5 ${meta.border}`}
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+                                <span className="font-display font-semibold text-base text-ink">
+                                  {rec.friendly_title || rec.rule_id}
+                                </span>
+                                <span className={`px-2.5 py-0.5 rounded-full border text-[13px] font-semibold ${meta.badge}`}>
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <p className="text-sm text-ink leading-relaxed max-w-[75ch]">
+                                {rec.plain_explanation || rec.why}
+                              </p>
+                              {isDateDecision && (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDateChoices((prev) => ({ ...prev, [dateCol]: 'dayfirst' }))
+                                      setConvertRules((prev) => {
+                                        const exists = prev.some((r) => r.column === dateCol)
+                                        if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: true, on_error: 'flag' } : r))
+                                        return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: true, on_error: 'flag' }]
+                                      })
+                                    }}
+                                    className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'dayfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
+                                  >
+                                    Día/Mes/Año (DD/MM/AAAA)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDateChoices((prev) => ({ ...prev, [dateCol]: 'monthfirst' }))
+                                      setConvertRules((prev) => {
+                                        const exists = prev.some((r) => r.column === dateCol)
+                                        if (exists) return prev.map((r) => (r.column === dateCol ? { ...r, target_type: 'datetime', dayfirst: false, on_error: 'flag' } : r))
+                                        return [...prev, { column: dateCol, target_type: 'datetime', dayfirst: false, on_error: 'flag' }]
+                                      })
+                                    }}
+                                    className={`min-h-[40px] px-4 rounded-lg border text-[13px] font-semibold cursor-pointer ${chosenDate === 'monthfirst' ? 'bg-primary text-white border-primary' : 'bg-surface-low text-ink border-border'}`}
+                                  >
+                                    Mes/Día/Año (MM/DD/AAAA)
+                                  </button>
+                                </div>
+                              )}
+                              {rec.examples && rec.examples.length > 0 && (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  {rec.examples.slice(0, 3).map((ex, i) => (
+                                    <span
+                                      key={i}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-surface-low font-mono text-[13px] text-ink"
+                                    >
+                                      <span className="text-ink-muted whitespace-pre">{ex.before}</span>
+                                      <span className="text-primary font-semibold">→</span>
+                                      <span className="font-semibold whitespace-pre">{ex.after}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <details className="mt-3 text-[13px] text-ink-muted">
+                                <summary className="cursor-pointer font-semibold text-ink">
+                                  Ver detalle técnico
+                                </summary>
+                                <div className="mt-1.5 space-y-1 pl-2 border-l border-border">
+                                  <div><code className="font-mono text-ink">{rec.order}. {rec.rule_id}</code></div>
+                                  <div>Evidencia: {rec.evidence}</div>
+                                  {rec.caution && (
+                                    <div className="text-warning font-medium">⚠ {rec.caution}</div>
+                                  )}
+                                </div>
+                              </details>
+                            </li>
+                          )
+                        })}
+                      </ul>
                     </div>
-                    <p className="text-ink">{rec.why}</p>
-                    {rec.samples.length > 0 && (
-                      <div className="mt-1 font-mono text-[13px] text-ink-muted">
-                        Muestras reales: {rec.samples.map((s) => `"${s}"`).join(', ')}
-                      </div>
-                    )}
-                    {rec.caution && (
-                      <div className="mt-1 text-[13px] text-warning font-medium">⚠ {rec.caution}</div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+                  ))}
+                </div>
+              )
+            })()}
             {skippedRules.length > 0 && (
               <details className="text-[13px] text-ink-muted">
                 <summary className="cursor-pointer font-semibold text-ink">
@@ -416,7 +524,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           {TEXT_OPS.map((op) => {
             const checked = operations.includes(op.id)
             return (
-              <div key={op.id} className={`rounded-md border p-3 text-xs flex flex-col gap-2 ${checked ? 'border-primary bg-surface-low' : 'border-border bg-surface'}`}>
+              <div key={op.id} className={`rounded-md border p-3 text-[13px] flex flex-col gap-2 ${checked ? 'border-primary bg-surface-low' : 'border-border bg-surface'}`}>
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input type="checkbox" checked={checked} onChange={() => toggleOp(op.id)} className="accent-primary mt-0.5" />
                   <span>
@@ -432,7 +540,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                   </span>
                 </label>
                 {checked && op.id === 'normalize_unicode' && (
-                  <select value={unicodeForm} onChange={(e) => { setUnicodeForm(e.target.value as 'NFKC' | 'NFC' | 'NFD'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-xs">
+                  <select value={unicodeForm} onChange={(e) => { setUnicodeForm(e.target.value as 'NFKC' | 'NFC' | 'NFD'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-[13px]">
                     <option value="NFKC">NFKC (Recomendado)</option>
                     <option value="NFC">NFC (Estándar web)</option>
                     <option value="NFD">NFD (Separar tildes)</option>
@@ -441,7 +549,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                 {checked && op.id === 'standardize_case' && (
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <select value={caseMode} onChange={(e) => { setCaseMode(e.target.value as 'title' | 'lower' | 'upper'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-xs">
+                      <select value={caseMode} onChange={(e) => { setCaseMode(e.target.value as 'title' | 'lower' | 'upper'); setPreview(null) }} className="rounded border border-border bg-surface px-2 py-1 text-[13px]">
                         <option value="title">Title Case</option>
                         <option value="lower">minúsculas</option>
                         <option value="upper">MAYÚSCULAS</option>
@@ -496,7 +604,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               setPreview(null)
               setConvertRules((prev) => [...prev, { column: columns[0] ?? '', target_type: 'numeric', dayfirst: false, on_error: 'flag' }])
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-[13px] font-semibold cursor-pointer"
           >
             <Plus size={13} /> Agregar columna
           </button>
@@ -510,11 +618,11 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           </p>
         )}
         {convertRules.length === 0 ? (
-          <p className="text-xs text-ink-muted">Sin conversiones configuradas.</p>
+          <p className="text-[13px] text-ink-muted">Sin conversiones configuradas.</p>
         ) : (
           <div className="flex flex-col gap-2">
             {convertRules.map((rule, idx) => (
-              <div key={idx} className="flex flex-wrap items-center gap-2 text-xs">
+              <div key={idx} className="flex flex-wrap items-center gap-2 text-[13px]">
                 <select value={rule.column} onChange={(e) => { const n = [...convertRules]; n[idx] = { ...rule, column: e.target.value }; setConvertRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 font-mono">
                   {columns.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
@@ -533,7 +641,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                       setConvertRules(n)
                       setPreview(null)
                     }}
-                    className="rounded border border-border bg-surface-low px-2 py-1 text-xs"
+                    className="rounded border border-border bg-surface-low px-2 py-1 text-[13px]"
                   >
                     <option value="dmy">DD/MM/YYYY</option>
                     <option value="mdy">MM/DD/YYYY</option>
@@ -565,7 +673,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                 setPreview(null)
                 setMissingRules((prev) => [...prev, { column: columns[0] ?? '', strategy: 'indicator', constant_value: '' }])
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-low text-[13px] font-semibold cursor-pointer"
             >
               <Plus size={13} /> Agregar
             </button>
@@ -584,7 +692,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             </details>
           )}
           {missingRules.map((rule, idx) => (
-            <div key={idx} className="flex flex-wrap items-center gap-2 text-xs">
+            <div key={idx} className="flex flex-wrap items-center gap-2 text-[13px]">
               <select value={rule.column} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, column: e.target.value }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 font-mono">
                 {columns.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
@@ -598,7 +706,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
                 <option value="drop_column">Excluir columna</option>
               </select>
               {rule.strategy === 'constant' && (
-                <input type="text" placeholder="Valor" value={rule.constant_value} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, constant_value: e.target.value }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 w-24 text-xs" />
+                <input type="text" placeholder="Valor" value={rule.constant_value} onChange={(e) => { const n = [...missingRules]; n[idx] = { ...rule, constant_value: e.target.value }; setMissingRules(n); setPreview(null) }} className="rounded border border-border bg-surface-low px-2 py-1 w-24 text-[13px]" />
               )}
               <button type="button" onClick={() => { setMissingRules((prev) => prev.filter((_, i) => i !== idx)); setPreview(null) }} className="p-1 text-ink-muted hover:text-error cursor-pointer">
                 <Trash2 size={14} />
@@ -616,7 +724,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
               <strong>drop_constant_columns</strong> excluye columnas de un solo valor (consérvalas si luego unirás archivos).
             </p>
           )}
-          <label className="flex items-start gap-2 text-xs cursor-pointer">
+          <label className="flex items-start gap-2 text-[13px] cursor-pointer">
             <input type="checkbox" checked={dropDuplicates} onChange={(e) => { setDropDuplicates(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
             <span>
               <span className="font-semibold text-ink block">Eliminar filas duplicadas exactas</span>
@@ -624,13 +732,13 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             </span>
           </label>
           {dropDuplicates && (
-            <select value={dupKeep} onChange={(e) => { setDupKeep(e.target.value as 'first' | 'last' | 'none'); setPreview(null) }} className="self-start rounded border border-border bg-surface-low px-2 py-1 text-xs">
+            <select value={dupKeep} onChange={(e) => { setDupKeep(e.target.value as 'first' | 'last' | 'none'); setPreview(null) }} className="self-start rounded border border-border bg-surface-low px-2 py-1 text-[13px]">
               <option value="first">Conservar primera (first)</option>
               <option value="last">Conservar última (last)</option>
               <option value="none">Eliminar todas las copias</option>
             </select>
           )}
-          <label className="flex items-start gap-2 text-xs cursor-pointer pt-2 border-t border-border">
+          <label className="flex items-start gap-2 text-[13px] cursor-pointer pt-2 border-t border-border">
             <input type="checkbox" checked={dropConstantColumns} onChange={(e) => { setDropConstantColumns(e.target.checked); setPreview(null) }} className="accent-primary mt-0.5" />
             <span>
               <span className="font-semibold text-ink block">Excluir columnas sin varianza (opcional)</span>
@@ -638,7 +746,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             </span>
           </label>
           {availableKeySubsets.length > 0 && (
-            <div className="pt-2 border-t border-border flex flex-col gap-1.5 text-xs">
+            <div className="pt-2 border-t border-border flex flex-col gap-1.5 text-[13px]">
               <span className="font-semibold text-ink">Marcar posibles claves duplicadas <span className="font-mono text-[13px] text-primary">flag_duplicate_keys</span></span>
               <div className="flex flex-wrap gap-1.5">
                 {availableKeySubsets.map((sub, idx) => {
@@ -685,17 +793,17 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           <div className="px-5 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display font-semibold text-base text-ink">2. Vista previa (Antes / Después)</h2>
-              <p className="text-xs text-ink-muted">
+              <p className="text-[13px] text-ink-muted">
                 Columnas auxiliares de auditoría excluidas del puntaje. Si Completitud baja al pasar un texto inválido a nulo, refleja mayor transparencia.
               </p>
             </div>
-            <span className="px-3 py-1 rounded bg-secondary-container text-on-secondary-container font-mono text-xs font-semibold tabular-nums">
+            <span className="px-3 py-1 rounded bg-secondary-container text-on-secondary-container font-mono text-[13px] font-semibold tabular-nums">
               Score: {preview.score_before.toFixed(1)} → {preview.score_after.toFixed(1)} ({preview.delta_score >= 0 ? '+' : ''}{preview.delta_score.toFixed(1)})
             </span>
           </div>
 
           {/* 4 Dimensions */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-border bg-surface-low text-xs font-mono tabular-nums">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-border bg-surface-low text-[13px] font-mono tabular-nums">
             {[
               ['Completitud', 'Celdas con datos presentes', preview.dimensions_before.completeness, preview.dimensions_after.completeness],
               ['Unicidad', 'Filas sin duplicados exactos', preview.dimensions_before.uniqueness, preview.dimensions_after.uniqueness],
@@ -711,7 +819,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           </div>
 
           {/* Counters */}
-          <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+          <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-4 text-[13px] font-mono tabular-nums">
             <span>Incidencias: <strong>{preview.findings_before} → {preview.findings_after}</strong></span>
             <span>
               Filas eliminadas: <strong>{preview.rows_removed}</strong>
@@ -736,7 +844,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           </div>
 
           {preview.remaining_findings.length > 0 && (
-            <details className="px-5 py-2.5 border-b border-border bg-surface-low text-xs">
+            <details className="px-5 py-2.5 border-b border-border bg-surface-low text-[13px]">
               <summary className="cursor-pointer font-semibold text-ink">
                 Ver {preview.remaining_findings.length} incidencias pendientes después de limpiar
               </summary>
@@ -750,7 +858,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
 
           {preview.diff_rows.length > 0 && (
             <div className="overflow-x-auto max-h-72">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left border-collapse text-[13px]">
                 <thead className="bg-surface-low border-b border-border text-ink-muted font-semibold sticky top-0">
                   <tr>
                     <th className="px-4 py-2 w-16">Fila</th>
@@ -776,10 +884,10 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
           )}
 
           <div className="px-5 py-3 bg-surface-low border-t border-border flex justify-end gap-2">
-            <button type="button" onClick={() => setPreview(null)} className="px-3.5 py-2 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer">
+            <button type="button" onClick={() => setPreview(null)} className="px-3.5 py-2 rounded-md border border-border bg-surface text-[13px] font-semibold cursor-pointer">
               Deshacer / Editar reglas
             </button>
-            <button type="button" disabled={loading} onClick={runApply} className="px-4 py-2 rounded-md bg-primary text-white text-xs font-semibold hover:bg-primary-hover cursor-pointer">
+            <button type="button" disabled={loading} onClick={runApply} className="px-4 py-2 rounded-md bg-primary text-white text-[13px] font-semibold hover:bg-primary-hover cursor-pointer">
               ✓ Guardar copia limpia
             </button>
           </div>
@@ -790,19 +898,19 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
       <details className="bg-surface border border-border rounded-lg overflow-hidden">
         <summary className="px-5 py-3.5 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
           <span>3. Código reproducible y auditoría técnica</span>
-          <span className="text-xs font-normal text-ink-muted">Sincronizado con el backend</span>
+          <span className="text-[13px] font-normal text-ink-muted">Sincronizado con el backend</span>
         </summary>
         <div className="px-5 pb-5 pt-2 border-t border-border flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setCodeTab('python')} className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${codeTab === 'python' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
+              <button type="button" onClick={() => setCodeTab('python')} className={`px-3 py-1 rounded-full text-[13px] font-semibold cursor-pointer ${codeTab === 'python' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
                 Script Python (.py)
               </button>
-              <button type="button" onClick={() => setCodeTab('json')} className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${codeTab === 'json' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
+              <button type="button" onClick={() => setCodeTab('json')} className={`px-3 py-1 rounded-full text-[13px] font-semibold cursor-pointer ${codeTab === 'json' ? 'bg-primary text-white' : 'bg-surface-low border border-border text-ink-muted'}`}>
                 Plan JSON
               </button>
             </div>
-            <button type="button" onClick={downloadScript} disabled={!script} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+            <button type="button" onClick={downloadScript} disabled={!script} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface text-[13px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
               <Download size={13} /> Descargar .py
             </button>
           </div>

@@ -18,13 +18,13 @@ def test_friendly_catalog_avoids_technical_jargon() -> None:
         combined = f"{meta['friendly_title']} {meta['plain_explanation']}".lower()
         for word in forbidden:
             assert word not in combined, f"Rule {rule_id!r} contains jargon {word!r}: {combined}"
-        assert meta["effect"] in {"modify", "remove_rows", "flag", "review_only"}
+        assert meta["effect"] in {"modify", "remove_rows", "flag", "review_only", "decision"}
 
 
 def test_describe_rule_friendly_supports_prefixed_ids() -> None:
     meta = describe_rule_friendly("date_preference:order_date")
     assert meta["friendly_title"] == "¿Cómo se leen estas fechas?"
-    assert meta["effect"] == "review_only"
+    assert meta["effect"] == "decision"
 
 
 def test_city_is_not_suggested_as_standalone_duplicate_key() -> None:

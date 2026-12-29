@@ -1516,10 +1516,36 @@ def suggest_plan_from_result(result: QualityResult, frame: pd.DataFrame) -> dict
         pass
 
     for rec in recommendations:
-        meta = describe_rule_friendly(str(rec.get("rule_id") or ""))
+        rid = str(rec.get("rule_id") or "")
+        meta = describe_rule_friendly(rid)
         rec.setdefault("friendly_title", meta["friendly_title"])
-        rec.setdefault("plain_explanation", meta["plain_explanation"])
         rec.setdefault("effect", meta["effect"])
+        # Build dynamic plain-language explanation with real column names & evidence
+        cols = [str(c) for c in (rec.get("columns") or []) if c and c != "(todas)"]
+        cols_txt = ", ".join(f"'{c}'" for c in cols[:3])
+        ev = str(rec.get("evidence") or "").strip()
+        if ev and cols_txt:
+            rec["plain_explanation"] = f"{ev} (en {cols_txt}). {meta['plain_explanation']}"
+        elif ev:
+            rec["plain_explanation"] = f"{ev}. {meta['plain_explanation']}"
+        else:
+            rec.setdefault("plain_explanation", meta["plain_explanation"])
+        # Provide structured real before/after examples when available
+        examples: list[dict[str, str]] = []
+        raw_samples = list(rec.get("samples") or [])[:3]
+        for s in raw_samples:
+            s_str = str(s)
+            if " → " in s_str:
+                before_val, after_val = s_str.split(" → ", 1)
+                examples.append({"before": before_val, "after": after_val})
+            elif rid.startswith("trim_whitespace"):
+                examples.append({"before": s_str, "after": s_str.strip("·")})
+            elif rid.startswith("normalize_whitespace"):
+                examples.append({"before": s_str, "after": " ".join(s_str.replace("·", " ").replace("→", " ").replace("↵", " ").split())})
+            elif rid.startswith("standardize_case"):
+                examples.append({"before": s_str, "after": s_str.title()})
+        if examples:
+            rec.setdefault("examples", examples)
 
     if not recommendations:
         plan_summary = (
