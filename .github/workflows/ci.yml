@@ -45,10 +45,7 @@ jobs:
           mkdir -p "$DQT_REPORTS_DIR"
 
       - name: Run tests
-        env:
-          DQT_DATA_DIR: ${{ runner.temp }}/dqt-data
-          DQT_REPORTS_DIR: ${{ runner.temp }}/dqt-reports
-        run: pytest
+        run: python -m pytest
 
       - name: Verify CLI entry point
         env:
