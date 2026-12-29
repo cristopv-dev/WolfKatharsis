@@ -221,7 +221,7 @@ export default function App() {
     }
   }
 
-  const { t } = useLanguage()
+  const { t, lang, translateCategory, translateSeverity, translateRuleName, translateFindingText } = useLanguage()
   const [shutdownToken] = useState<string>(() => {
     try {
       const m = window.location.hash.match(/token=([^&]+)/)
@@ -248,7 +248,7 @@ export default function App() {
         setAppClosed(true)
       }
     } catch {
-      setError('No se pudo cerrar la aplicación.')
+      setError(t('quit_error'))
     }
   }
   const clearSession = () => {
@@ -310,7 +310,7 @@ export default function App() {
           </div>
 
           {/* Steps */}
-          <nav className="flex flex-col gap-1" aria-label="Flujo de análisis">
+          <nav className="flex flex-col gap-1" aria-label={t('nav_flow_title')}>
             <p className="text-[13px] font-semibold uppercase tracking-wider text-ink-muted px-3 pb-1">
               {t('nav_flow_title')}
             </p>
@@ -583,7 +583,7 @@ export default function App() {
                     onClick={() => setStep('diagnostico')}
                     className="text-sm font-semibold underline cursor-pointer"
                   >
-                    Ir a 2. Diagnóstico →
+                    {t('go_to_diag')}
                   </button>
                 </div>
               )}
@@ -732,7 +732,7 @@ export default function App() {
                         const max = categoryBars[0][1] || 1
                         return (
                           <div key={label} className="grid grid-cols-12 items-center gap-3">
-                            <span className="col-span-4 text-[13px] text-ink truncate">{label}</span>
+                            <span className="col-span-4 text-[13px] text-ink truncate">{translateCategory(label)}</span>
                             <div className="col-span-7 h-2.5 rounded-full bg-surface-low overflow-hidden">
                               <div className="h-full rounded-full bg-primary" style={{ width: `${(val / max) * 100}%` }} />
                             </div>
@@ -765,7 +765,7 @@ export default function App() {
                           <div className="flex justify-between text-[13px]">
                             <span className="font-mono text-ink">{c.name}</span>
                             <span className="font-mono text-ink-muted tabular-nums">
-                              {c.missing_count} celdas · {c.missing_percent.toFixed(2)}%
+                              {c.missing_count} {t('cells_word')} · {c.missing_percent.toFixed(2)}%
                             </span>
                           </div>
                           <div className="w-full h-2.5 rounded-full bg-surface-low overflow-hidden">
@@ -791,7 +791,7 @@ export default function App() {
                           : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
-                      Incidencias ({counts.total})
+                      {t('tab_findings')} ({counts.total})
                     </button>
                     <button
                       type="button"
@@ -802,7 +802,7 @@ export default function App() {
                           : 'border-transparent text-ink-muted hover:text-ink'
                       }`}
                     >
-                      Perfilado de columnas ({result.columns})
+                      {t('tab_profiling')} ({result.columns})
                     </button>
                   </div>
 
@@ -810,10 +810,10 @@ export default function App() {
                     <div className="flex flex-wrap items-center gap-2 pb-2">
                       {(
                         [
-                          ['all', `Todas (${counts.total})`],
-                          ['high', `Alta (${counts.high})`],
-                          ['medium', `Media (${counts.medium})`],
-                          ['low', `Baja (${counts.low})`],
+                          ['all', `${t('filter_all')} (${counts.total})`],
+                          ['high', `${t('sev_high')} (${counts.high})`],
+                          ['medium', `${t('sev_medium')} (${counts.medium})`],
+                          ['low', `${t('sev_low')} (${counts.low})`],
                         ] as const
                       ).map(([val, label]) => (
                         <button
@@ -840,11 +840,11 @@ export default function App() {
                       <table className="w-full text-left border-collapse">
                         <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                           <tr>
-                            <th className="px-4 py-3">Código</th>
-                            <th className="px-4 py-3">Severidad</th>
-                            <th className="px-4 py-3">Regla</th>
-                            <th className="px-4 py-3">Columna</th>
-                            <th className="px-4 py-3 text-right">Filas</th>
+                            <th className="px-4 py-3">{t('th_code')}</th>
+                            <th className="px-4 py-3">{t('th_severity')}</th>
+                            <th className="px-4 py-3">{t('th_rule')}</th>
+                            <th className="px-4 py-3">{t('th_column')}</th>
+                            <th className="px-4 py-3 text-right">{t('th_rows')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border text-sm">
@@ -865,10 +865,10 @@ export default function App() {
                                 <td className="px-4 py-3">
                                   <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ${meta.pill}`}>
                                     <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
-                                    {meta.label}
+                                    {translateSeverity(meta.label)}
                                   </span>
                                 </td>
-                                <td className="px-4 py-3 text-ink">{f.rule}</td>
+                                <td className="px-4 py-3 text-ink">{translateRuleName(f.rule)}</td>
                                 <td className="px-4 py-3 font-mono text-[13px] text-ink">{f.column}</td>
                                 <td className="px-4 py-3 font-mono text-[13px] text-right tabular-nums">
                                   {f.affected_count}
@@ -888,35 +888,35 @@ export default function App() {
                             <span className="font-mono text-[13px] text-primary">{activeFinding.id}</span>
                             <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ${SEV_META[activeFinding.severity].pill}`}>
                               <span className={`w-1.5 h-1.5 rounded-full ${SEV_META[activeFinding.severity].dot}`} />
-                              {SEV_META[activeFinding.severity].label}
+                              {translateSeverity(SEV_META[activeFinding.severity].label)}
                             </span>
                           </div>
                           <h3 className="font-display font-semibold text-lg text-ink leading-snug">
-                            {activeFinding.rule} en {activeFinding.column}
+                            {translateRuleName(activeFinding.rule)} {lang === 'en' ? 'in' : 'en'} {activeFinding.column}
                           </h3>
                         </div>
 
                         <div>
                           <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
-                            Por qué puede afectar la calidad
+                            {t('finding_why')}
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
-                            {activeFinding.explanation || activeFinding.description}
+                            {translateFindingText(activeFinding.explanation || activeFinding.description)}
                           </p>
                         </div>
 
                         <div>
                           <h4 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted mb-1">
-                            Recomendación
+                            {t('finding_rec')}
                           </h4>
                           <p className="text-sm text-ink leading-relaxed">
-                            {activeFinding.recommendation}
+                            {translateFindingText(activeFinding.recommendation)}
                           </p>
                         </div>
 
                         <details className="rounded-md border border-border bg-surface-low">
                           <summary className="px-3 py-2 text-[13px] font-semibold text-ink cursor-pointer">
-                            Información técnica y filas afectadas
+                            {t('finding_tech')}
                           </summary>
                           <div className="px-3 pb-3 pt-2 border-t border-border font-mono text-[13px] text-ink-muted space-y-1">
                             <div>code={activeFinding.code}</div>
@@ -929,13 +929,13 @@ export default function App() {
                         <div className="rounded-md bg-warning-container text-on-warning-container p-3 flex items-start gap-2 text-[13px]">
                           <Info size={15} className="shrink-0 mt-0.5" />
                           <span>
-                            <strong>Revisada ≠ corregida.</strong> Marcar una incidencia registra validación analítica; no modifica el archivo original.
+                            <strong>{t('reviewed_note_title')}</strong> {t('reviewed_note_body')}
                           </span>
                         </div>
 
                         <div className="flex items-center justify-between pt-3 border-t border-border">
                           <span className="text-[13px] text-ink-muted">
-                            Estado: {reviewedIds[activeFinding.id] ? 'Revisada' : 'Pendiente'}
+                            {t('status_label')}: {reviewedIds[activeFinding.id] ? t('status_reviewed') : t('status_pending')}
                           </span>
                           <button
                             type="button"
@@ -948,7 +948,7 @@ export default function App() {
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-low text-[13px] font-semibold text-ink cursor-pointer"
                           >
                             <CheckCircle2 size={14} className="text-secondary" />
-                            {reviewedIds[activeFinding.id] ? 'Quitar revisión' : 'Marcar como revisada'}
+                            {reviewedIds[activeFinding.id] ? t('btn_unmark_reviewed') : t('btn_mark_reviewed')}
                           </button>
                         </div>
                       </aside>
@@ -959,15 +959,15 @@ export default function App() {
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                         <tr>
-                          <th className="px-4 py-3">Columna</th>
-                          <th className="px-4 py-3">Estado</th>
-                          <th className="px-4 py-3">Tipo</th>
-                          <th className="px-4 py-3 text-right">Registros</th>
-                          <th className="px-4 py-3 text-right">Faltantes</th>
-                          <th className="px-4 py-3 text-right">% Faltantes</th>
-                          <th className="px-4 py-3 text-right">Únicos</th>
-                          <th className="px-4 py-3">Mínimo</th>
-                          <th className="px-4 py-3">Máximo</th>
+                          <th className="px-4 py-3">{t('th_column')}</th>
+                          <th className="px-4 py-3">{t('th_status')}</th>
+                          <th className="px-4 py-3">{t('th_type')}</th>
+                          <th className="px-4 py-3 text-right">{t('th_records')}</th>
+                          <th className="px-4 py-3 text-right">{t('th_missing')}</th>
+                          <th className="px-4 py-3 text-right">{t('th_missing_pct')}</th>
+                          <th className="px-4 py-3 text-right">{t('th_unique')}</th>
+                          <th className="px-4 py-3">{t('th_min')}</th>
+                          <th className="px-4 py-3">{t('th_max')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border text-sm">
@@ -985,7 +985,7 @@ export default function App() {
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[13px] font-semibold bg-success-container text-on-success-container">
                                     <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                                    Válido
+                                    {t('label_valid')}
                                   </span>
                                 )}
                               </td>

@@ -162,6 +162,36 @@ const MESSAGES = {
     quit_app: 'Salir',
     app_closed_title: 'WolfKatharsis se cerró',
     app_closed_desc: 'El servidor local se detuvo de forma segura. Ya puedes cerrar esta pestaña.',
+    quit_error: 'No se pudo cerrar la aplicación.',
+    go_to_diag: 'Ir a 2. Diagnóstico →',
+    th_code: 'Código',
+    th_unique: 'Únicos',
+    th_min: 'Mínimo',
+    th_max: 'Máximo',
+    label_valid: 'Válido',
+    finding_why: 'Por qué puede afectar la calidad',
+    finding_rec: 'Recomendación',
+    finding_tech: 'Información técnica y filas afectadas',
+    btn_unmark_reviewed: 'Quitar revisión',
+    btn_mark_reviewed: 'Marcar como revisada',
+    tab_findings: 'Incidencias',
+    tab_profiling: 'Perfilado de columnas',
+    filter_all: 'Todas',
+    th_severity: 'Severidad',
+    th_rule: 'Regla',
+    th_column: 'Columna',
+    th_rows: 'Filas',
+    th_status: 'Estado',
+    th_type: 'Tipo',
+    th_records: 'Registros',
+    th_missing: 'Faltantes',
+    th_missing_pct: '% Faltantes',
+    reviewed_note_title: 'Revisada ≠ corregida.',
+    reviewed_note_body: 'Marcar una incidencia registra validación analítica; no modifica el archivo original.',
+    status_label: 'Estado',
+    status_reviewed: 'Revisada',
+    status_pending: 'Pendiente',
+    cells_word: 'celdas',
     plan_title: '1. Plan de limpieza',
     plan_suggest: 'Sugerir plan automático',
     plan_guided: 'Modo guiado',
@@ -281,6 +311,36 @@ const MESSAGES = {
     quit_app: 'Quit',
     app_closed_title: 'WolfKatharsis has closed',
     app_closed_desc: 'The local server stopped safely. You can now close this tab.',
+    quit_error: 'Could not close the application.',
+    go_to_diag: 'Go to 2. Diagnostics →',
+    th_code: 'Code',
+    th_unique: 'Unique',
+    th_min: 'Min',
+    th_max: 'Max',
+    label_valid: 'Valid',
+    finding_why: 'Why this may affect quality',
+    finding_rec: 'Recommendation',
+    finding_tech: 'Technical info & affected rows',
+    btn_unmark_reviewed: 'Remove review',
+    btn_mark_reviewed: 'Mark as reviewed',
+    tab_findings: 'Issues',
+    tab_profiling: 'Column profiling',
+    filter_all: 'All',
+    th_severity: 'Severity',
+    th_rule: 'Rule',
+    th_column: 'Column',
+    th_rows: 'Rows',
+    th_status: 'Status',
+    th_type: 'Type',
+    th_records: 'Records',
+    th_missing: 'Missing',
+    th_missing_pct: '% Missing',
+    reviewed_note_title: 'Reviewed ≠ fixed.',
+    reviewed_note_body: 'Marking an issue records analytical validation; it does not modify the original file.',
+    status_label: 'Status',
+    status_reviewed: 'Reviewed',
+    status_pending: 'Pending',
+    cells_word: 'cells',
     plan_title: '1. Cleaning plan',
     plan_suggest: 'Suggest automatic plan',
     plan_guided: 'Guided mode',
@@ -324,6 +384,50 @@ interface LanguageContextValue {
   setLang: (next: Language) => void
   t: (key: MessageKey) => string
   translateRule: (ruleId: string, fallbackTitle: string, fallbackExplanation: string) => { title: string; explanation: string }
+  translateCategory: (category: string) => string
+  translateSeverity: (severity: string) => string
+  translateRuleName: (ruleName: string) => string
+  translateFindingText: (text: string) => string
+}
+
+const CATEGORY_EN: Record<string, string> = {
+  'Formato': 'Format',
+  'Duplicados': 'Duplicates',
+  'Tipos de datos': 'Data types',
+  'Faltantes': 'Missing values',
+  'Consistencia': 'Consistency',
+  'Integridad': 'Integrity',
+  'Completitud': 'Completeness',
+  'Validez': 'Validity',
+}
+
+const SEVERITY_EN: Record<string, string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  info: 'Info',
+  Alta: 'High',
+  Media: 'Medium',
+  Baja: 'Low',
+}
+
+const RULE_NAME_EN: Record<string, string> = {
+  'Consistencia de formato': 'Format consistency',
+  'Valores faltantes': 'Missing values',
+  'Validación de tipos de datos': 'Data type validation',
+  'Posibles entidades duplicadas': 'Possible duplicate entities',
+  'Posibles claves duplicadas': 'Possible duplicate keys',
+  'Duplicados exactos': 'Exact duplicates',
+  'Columna constante': 'Constant column',
+}
+
+const FINDING_EXACT_EN: Record<string, string> = {
+  'Se detectaron espacios sobrantes, variantes de mayúsculas/minúsculas o formatos numéricos mezclados.':
+    'Leading/trailing spaces, uppercase/lowercase variants, or mixed numeric formats were detected.',
+  'Estándarizar el formato en la fuente y documentar la regla. No aplicar transformaciones automáticas sin validación.':
+    'Standardize the format at the source and document the rule. Do not apply automatic transformations without validation.',
+  'Estandarizar el formato en la fuente y documentar la regla. No aplicar transformaciones automáticas sin validación.':
+    'Standardize the format at the source and document the rule. Do not apply automatic transformations without validation.',
 }
 
 const LanguageContext = createContext<LanguageContextValue | null>(null)
@@ -352,8 +456,30 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return { title: fallbackTitle, explanation: fallbackExplanation }
   }
 
+  const translateCategory = (category: string) =>
+    lang === 'en' ? (CATEGORY_EN[category] || category) : category
+
+  const translateSeverity = (severity: string) =>
+    lang === 'en' ? (SEVERITY_EN[severity] || severity) : severity
+
+  const translateRuleName = (ruleName: string) =>
+    lang === 'en' ? (RULE_NAME_EN[ruleName] || ruleName) : ruleName
+
+  const translateFindingText = (text: string) => {
+    if (lang !== 'en') return text
+    if (FINDING_EXACT_EN[text]) return FINDING_EXACT_EN[text]
+    return text
+      .replace(/^Consistencia de formato en /, 'Format consistency in ')
+      .replace(/^Valores faltantes en /, 'Missing values in ')
+      .replace(/^Validación de tipos de datos en /, 'Data type validation in ')
+      .replace(/^Posibles entidades duplicadas en /, 'Possible duplicate entities in ')
+      .replace(/^Posibles claves duplicadas en /, 'Possible duplicate keys in ')
+  }
+
   return (
-    <LanguageContext.Provider value={{ lang, setLang, t, translateRule }}>
+    <LanguageContext.Provider
+      value={{ lang, setLang, t, translateRule, translateCategory, translateSeverity, translateRuleName, translateFindingText }}
+    >
       {children}
     </LanguageContext.Provider>
   )
