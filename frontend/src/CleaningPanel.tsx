@@ -643,7 +643,7 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
             {skippedRules.length > 0 && (
               <details className="text-[13px] text-ink-muted border-t border-border pt-3">
                 <summary className="cursor-pointer font-semibold text-ink">
-                  Reglas que no hicieron falta ({skippedRules.length})
+                  {t('skipped_label')} ({skippedRules.length})
                 </summary>
                 <ul className="mt-1.5 space-y-1 list-disc pl-4">
                   {skippedRules.map((s) => (
@@ -1049,8 +1049,8 @@ export default function CleaningPanel({ result, cleanedApplied, onApplied, onGoE
       {/* Live reproducible code */}
       <details className="bg-surface border border-border rounded-lg overflow-hidden">
         <summary className="px-5 py-3.5 cursor-pointer font-display font-semibold text-sm text-ink flex items-center justify-between">
-          <span>3. Código reproducible y auditoría técnica</span>
-          <span className="text-[13px] font-normal text-ink-muted">Sincronizado con el backend</span>
+          <span>{t('code_audit_title')}</span>
+          <span className="text-[13px] font-normal text-ink-muted">{t('code_audit_synced')}</span>
         </summary>
         <div className="px-5 pb-5 pt-2 border-t border-border flex flex-col gap-3">
           <div className="flex items-center justify-between">

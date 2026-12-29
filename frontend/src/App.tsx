@@ -222,6 +222,19 @@ export default function App() {
   }
 
   const { t } = useLanguage()
+  const clearSession = () => {
+    setResult(null)
+    setCleanedApplied(false)
+    setError(null)
+    try {
+      const keepLang = localStorage.getItem('wolfkatharsis_lang')
+      localStorage.clear()
+      if (keepLang) localStorage.setItem('wolfkatharsis_lang', keepLang)
+    } catch {
+      // ignore storage errors
+    }
+    setStep('cargar')
+  }
   const navItems: { id: Step; label: string; icon: React.ReactNode }[] = [
     { id: 'cargar', label: t('nav_load'), icon: <CheckCircle2 size={17} /> },
     { id: 'diagnostico', label: t('nav_diag'), icon: <Search size={17} /> },
@@ -346,8 +359,8 @@ export default function App() {
                 {Object.keys(result.schema_mapping?.mapping ?? {}).length > 0 && (
                   <details className="basis-full text-[13px] text-ink-muted">
                     <summary className="cursor-pointer">
-                      Mapeo semántico local (
-                      {Object.keys(result.schema_mapping?.mapping ?? {}).length} columnas)
+                      {t('semantic_mapping_label')} (
+                      {Object.keys(result.schema_mapping?.mapping ?? {}).length} {t('cols_label')})
                     </summary>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {Object.entries(result.schema_mapping?.mapping ?? {}).map(
@@ -380,11 +393,11 @@ export default function App() {
               </span>
             )}
             <h1 className="font-display font-bold text-2xl tracking-tight text-ink">
-              {step === 'cargar' && '1. Cargar datos'}
-              {step === 'diagnostico' && '2. Diagnóstico de calidad'}
-              {step === 'limpiar' && '3. Limpiar y planificar'}
-              {step === 'exportar' && '4. Exportar reporte'}
-              {step === 'ajustes' && 'Ajustes'}
+              {step === 'cargar' && t('header_step_load')}
+              {step === 'diagnostico' && t('header_step_diag')}
+              {step === 'limpiar' && t('header_step_clean')}
+              {step === 'exportar' && t('header_step_export')}
+              {step === 'ajustes' && t('header_step_settings')}
             </h1>
           </div>
 
@@ -403,7 +416,7 @@ export default function App() {
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-surface border border-border text-sm font-semibold text-ink hover:bg-surface-low transition-colors cursor-pointer"
               >
                 <Download size={15} className="text-primary" />
-                Exportar reporte
+                {t('btn_export_report')}
               </button>
               {step === 'limpiar' ? (
                 <button
@@ -426,7 +439,16 @@ export default function App() {
               )}
             </div>
           )}
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-2">
+            {result && (
+              <button
+                type="button"
+                onClick={clearSession}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-ink-muted hover:text-error hover:border-error/40 transition-colors cursor-pointer"
+              >
+                {t('clear_session')}
+              </button>
+            )}
             <LanguageSwitcher />
           </div>
         </header>
@@ -585,11 +607,11 @@ export default function App() {
               {/* 5-KPI Strip */}
               <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 {[
-                  { label: 'Total incidencias', value: counts.total, note: `${counts.total} en análisis completo`, color: 'text-ink', dot: 'bg-border-strong' },
-                  { label: 'Alta / Crítica', value: counts.high, note: 'Severidad alta del motor', color: 'text-error', dot: 'bg-error' },
-                  { label: 'Media', value: counts.medium, note: 'Requiere revisión', color: 'text-warning', dot: 'bg-warning' },
-                  { label: 'Baja', value: counts.low, note: 'Inconsistencias menores', color: 'text-tertiary', dot: 'bg-tertiary' },
-                  { label: 'Filas afectadas', value: counts.affectedRows, note: `de ${result.rows} filas totales`, color: 'text-ink', dot: 'bg-secondary' },
+                  { label: t('kpi_total_issues'), value: counts.total, note: `${counts.total} ${t('kpi_in_full_analysis')}`, color: 'text-ink', dot: 'bg-border-strong' },
+                  { label: t('kpi_high'), value: counts.high, note: t('kpi_high_note'), color: 'text-error', dot: 'bg-error' },
+                  { label: t('kpi_medium'), value: counts.medium, note: t('kpi_medium_note'), color: 'text-warning', dot: 'bg-warning' },
+                  { label: t('kpi_low'), value: counts.low, note: t('kpi_low_note'), color: 'text-tertiary', dot: 'bg-tertiary' },
+                  { label: t('kpi_affected_rows'), value: counts.affectedRows, note: `${result.rows} ${t('kpi_of_total_rows')}`, color: 'text-ink', dot: 'bg-secondary' },
                 ].map((k) => (
                   <article
                     key={k.label}
@@ -616,17 +638,17 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display font-semibold text-base text-ink">
-                      Distribución por severidad
+                      {t('sev_dist_title')}
                     </h2>
                     <p className="text-[13px] text-ink-muted">
-                      Proporción de los {counts.total} hallazgos detectados en el conjunto activo.
+                      {t('sev_dist_sub')} ({counts.total})
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-[13px] font-semibold tabular-nums">
-                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-error" />Alta ({counts.high})</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-warning" />Media ({counts.medium})</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-tertiary" />Baja ({counts.low})</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-border-strong" />Info ({counts.info})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-error" />{t('sev_high')} ({counts.high})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-warning" />{t('sev_medium')} ({counts.medium})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-tertiary" />{t('sev_low')} ({counts.low})</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-border-strong" />{t('sev_info')} ({counts.info})</span>
                   </div>
                 </div>
                 <div className="w-full h-3 rounded-full overflow-hidden flex gap-0.5 bg-surface-low">
@@ -647,15 +669,15 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="font-display font-semibold text-base text-ink">
-                        Incidencias por categoría
+                        {t('cat_title')}
                       </h2>
-                      <p className="text-[13px] text-ink-muted">Agrupación de reglas disparadas</p>
+                      <p className="text-[13px] text-ink-muted">{t('cat_sub')}</p>
                     </div>
                     <span className="font-mono text-[13px] text-ink-muted">n = {counts.total}</span>
                   </div>
                   <div className="flex flex-col gap-3">
                     {categoryBars.length === 0 ? (
-                      <p className="text-sm text-ink-muted">Sin incidencias detectadas.</p>
+                      <p className="text-sm text-ink-muted">{t('cat_empty')}</p>
                     ) : (
                       categoryBars.map(([label, val]) => {
                         const max = categoryBars[0][1] || 1
@@ -677,9 +699,9 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="font-display font-semibold text-base text-ink">
-                        Valores faltantes por columna
+                        {t('miss_title')}
                       </h2>
-                      <p className="text-[13px] text-ink-muted">Porcentaje de celdas nulas sobre {result.rows} registros</p>
+                      <p className="text-[13px] text-ink-muted">{t('miss_sub')} {result.rows}</p>
                     </div>
                     <span className="font-mono text-[13px] text-ink-muted">
                       {missingCols.length} / {result.columns} cols
@@ -687,7 +709,7 @@ export default function App() {
                   </div>
                   <div className="flex flex-col gap-3">
                     {missingCols.length === 0 ? (
-                      <p className="text-sm text-ink-muted">Todas las columnas tienen 0% de valores faltantes.</p>
+                      <p className="text-sm text-ink-muted">{t('miss_empty')}</p>
                     ) : (
                       missingCols.slice(0, 6).map((c) => (
                         <div key={c.name} className="flex flex-col gap-1">
@@ -955,28 +977,27 @@ export default function App() {
             <div className="bg-surface border border-border rounded-lg p-6 flex flex-col gap-5">
               <div>
                 <h2 className="font-display font-semibold text-lg text-ink">
-                  Exportar reporte y código reproducible
+                  {t('export_title')}
                 </h2>
                 <p className="text-sm text-ink-muted mt-1">
-                  Los reportes de metadatos (HTML/Excel) nunca incluyen valores de celdas originales; la descarga de CSV limpio sí exporta los registros transformados.
+                  {t('export_desc')}
                 </p>
               </div>
               <div className="rounded-md border border-border bg-surface-low p-4 text-[13px] text-ink-muted">
-                <strong className="text-ink">Fórmula del Quality Score:</strong>{' '}
+                <strong className="text-ink">{t('export_formula_label')}</strong>{' '}
                 <code className="font-mono text-ink">Q = 100 × (1 − 0.25N − 0.30D − 0.35T − 0.10C)</code>
-                {' '}— donde <strong>N</strong> es proporción de celdas faltantes (25%), <strong>D</strong> filas duplicadas extra (30%), <strong>T</strong> tipos inválidos (35%) y <strong>C</strong> inconsistencias de formato (10%).
               </div>
               <div className="flex flex-wrap gap-3">
                 <label className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-ink">
-                  CSV para Excel (UTF-8 con BOM)
+                  {t('export_csv_label')}
                   <select
-                    aria-label="Delimitador del CSV"
+                    aria-label="CSV delimiter"
                     value={csvDelimiter}
                     onChange={(event) => setCsvDelimiter(event.target.value === ';' ? ';' : ',')}
                     className="rounded border border-border bg-surface px-2 py-1"
                   >
-                    <option value=";">Punto y coma (;)</option>
-                    <option value=",">Coma (,)</option>
+                    <option value=";">{t('export_semicolon')}</option>
+                    <option value=",">{t('export_comma')}</option>
                   </select>
                 </label>
                 <a
@@ -989,7 +1010,7 @@ export default function App() {
                   }`}
                 >
                   <Download size={16} />
-                  Descargar CSV limpio
+                  {t('export_btn_csv')}
                 </a>
                 <a
                   href={result ? '/api/export/html' : undefined}
@@ -1000,7 +1021,7 @@ export default function App() {
                   }`}
                 >
                   <Download size={16} />
-                  Descargar reporte HTML
+                  {t('export_btn_html')}
                 </a>
                 <a
                   href={result ? '/api/export/excel' : undefined}
@@ -1011,7 +1032,7 @@ export default function App() {
                   }`}
                 >
                   <Table2 size={16} className="text-secondary" />
-                  Descargar reporte Excel (.xlsx)
+                  {t('export_btn_excel')}
                 </a>
                 <button
                   type="button"
@@ -1019,7 +1040,7 @@ export default function App() {
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md border border-border bg-surface text-ink hover:bg-surface-low text-sm font-semibold cursor-pointer"
                 >
                   <Download size={16} className="text-primary" />
-                  Exportar Script Python (.py)
+                  {t('export_btn_py')}
                 </button>
               </div>
             </div>
@@ -1031,35 +1052,44 @@ export default function App() {
               <div className="bg-surface border border-border rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="font-display font-semibold text-base text-ink">
-                    Estado del motor local
+                    {t('settings_engine_title')}
                   </h2>
                   <p className="text-sm text-ink-muted mt-0.5">
-                    Límites activos: 50 MB / 1M filas · Retención: 90 días · Sin telemetría.
+                    {t('settings_engine_limits')}
                   </p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container text-[13px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                  Local · SQLite
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={clearSession}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-ink-muted hover:text-error hover:border-error/40 transition-colors cursor-pointer"
+                  >
+                    {t('clear_session')}
+                  </button>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container text-[13px] font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                    Local · SQLite
+                  </span>
+                </div>
               </div>
 
               <div className="bg-surface border border-border rounded-lg overflow-hidden">
                 <div className="px-5 py-4 border-b border-border">
                   <h2 className="font-display font-semibold text-base text-ink">
-                    Historial de análisis ({history.length})
+                    {t('settings_history_title')} ({history.length})
                   </h2>
                 </div>
                 {history.length === 0 ? (
-                  <p className="p-5 text-sm text-ink-muted">Aún no hay análisis guardados.</p>
+                  <p className="p-5 text-sm text-ink-muted">{t('settings_history_empty')}</p>
                 ) : (
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-surface-low border-b border-border text-[13px] font-semibold text-ink-muted">
                       <tr>
-                        <th className="px-4 py-3">Fecha</th>
-                        <th className="px-4 py-3">Archivo</th>
-                        <th className="px-4 py-3 text-right">Filas × Cols</th>
-                        <th className="px-4 py-3 text-right">Score</th>
-                        <th className="px-4 py-3 text-right">Incidencias</th>
+                        <th className="px-4 py-3">{t('th_date')}</th>
+                        <th className="px-4 py-3">{t('th_file')}</th>
+                        <th className="px-4 py-3 text-right">{t('th_rows_cols')}</th>
+                        <th className="px-4 py-3 text-right">{t('th_score')}</th>
+                        <th className="px-4 py-3 text-right">{t('th_issues')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border text-sm">
